@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+import argparse
+import collections
+import http.client
+import json
+import queue
+import signal
+import subprocess
+import sys
+import threading
+import time
+import tomllib
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import transcribe_cpp as tc
+from PyQt6 import QtCore, QtGui, QtWidgets
+
+ROOT = Path(__file__).resolve().parent
+SR = 16000
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def pick_device(name):
+    for d in tc.backends():
+        if d.name == name:
+            return d
+    sys.exit(f"device {name!r} not found; have: {[d.name for d in tc.backends()]}")
+
+
+class Bridge(QtCore.QObject):
+    # uid, text, language, final
+    source = QtCore.pyqtSignal(int, str, str, bool)
+    # uid, text, final
+    translation = QtCore.pyqtSignal(int, str, bool)
+    drop = QtCore.pyqtSignal(int)
+
+
+@dataclass
+class Utterance:
+    uid: int
+    frames: list = field(default_factory=list)
+    probs: list = field(default_factory=list)
+
+    def audio(self, n=None):
+        return np.concatenate(self.frames[:n])
+
+
+class Capture(threading.Thread):
+    """System audio -> Silero VAD -> utterances."""
+
+    def __init__(self, cfg, vad_model, on_final):
+        super().__init__(daemon=True)
+        self.cfg = cfg
+        self.on_final = on_final
+        self.vad = vad_model.vad_session()
+        self.frame = vad_model.vad_info.frame_samples
+        ms = self.frame * 1000 / SR
+        v = cfg["vad"]
+        self.th = v["threshold"]
+        self.neg_th = max(self.th - 0.15, 0.01)
+        self.silence_frames = int(v["min_silence_ms"] / ms)
+        self.min_frames = int(v["min_speech_ms"] / ms)
+        self.max_frames = int(v["max_segment_s"] * 1000 / ms)
+        self.split_window = int(3000 / ms)
+        self.preroll = collections.deque(maxlen=int(v["preroll_ms"] / ms))
+        self.agc_max = v["agc_max_gain"]
+        self.agc_decay = 0.5 ** (ms / 500)
+        self.env = 1e-4
+        self.lock = threading.Lock()
+        self.current = None
+        self.next_uid = 0
+        self.proc = None
+
+    def snapshot(self):
+        with self.lock:
+            u = self.current
+            return (u.uid, len(u.frames), u) if u else None
+
+    def _new(self, frames=(), probs=()):
+        u = Utterance(self.next_uid, list(frames), list(probs))
+        self.next_uid += 1
+        return u
+
+    def run(self):
+        if self.cfg["audio"].get("file"):
+            cmd = ["ffmpeg", "-loglevel", "error", "-re", "-i", self.cfg["audio"]["file"],
+                   "-f", "f32le", "-ar", str(SR), "-ac", "1", "-"]
+        else:
+            cmd = ["parec", f"--device={self.cfg['audio']['source']}", "--format=float32le",
+                   f"--rate={SR}", "--channels=1", "--latency-msec=30", "--raw"]
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+        nbytes = self.frame * 4
+        pending_p = collections.deque()
+        pending_a = collections.deque()
+        silence = speech = 0
+        while True:
+            buf = self.proc.stdout.read(nbytes)
+            if len(buf) < nbytes:
+                log("audio capture ended")
+                with self.lock:
+                    u, self.current = self.current, None
+                if u:
+                    self.on_final(u.uid, u.audio())
+                return
+            a = np.frombuffer(buf, np.float32).copy()
+            pending_a.append(a)
+            # Silero stops hearing quiet speech after loud audio; normalize what it sees.
+            self.env = max(float(np.abs(a).max()), self.env * self.agc_decay, 1e-4)
+            gain = min(max(0.3 / self.env, 1.0), self.agc_max)
+            pending_p.extend(self.vad.stream_feed(a * gain).probs)
+            while pending_p and pending_a:
+                a, p = pending_a.popleft(), pending_p.popleft()
+                with self.lock:
+                    u = self.current
+                    if u is None:
+                        if p >= self.th:
+                            self.current = self._new([*self.preroll, a], [0.0] * len(self.preroll) + [p])
+                            self.preroll.clear()
+                            silence, speech = 0, 1
+                        else:
+                            self.preroll.append(a)
+                        continue
+                    u.frames.append(a)
+                    u.probs.append(p)
+                    if p < self.neg_th:
+                        silence += 1
+                    else:
+                        silence, speech = 0, speech + 1
+                    done = discard = None
+                    if silence >= self.silence_frames:
+                        self.current = None
+                        keep = len(u.frames) - silence + min(silence, 6)
+                        if speech >= self.min_frames:
+                            done = (u, keep)
+                        else:
+                            discard = u.uid
+                    elif len(u.frames) >= self.max_frames:
+                        tail = u.probs[-self.split_window:]
+                        cut = len(u.frames) - len(tail) + int(np.argmin(tail)) + 1
+                        self.current = self._new(u.frames[cut:], u.probs[cut:])
+                        done = (u, cut)
+                        speech = len(self.current.frames)
+                if done:
+                    u, n = done
+                    self.on_final(u.uid, u.audio(n))
+                elif discard is not None:
+                    self.on_final(discard, None)
+
+    def stop(self):
+        if self.proc:
+            self.proc.terminate()
+
+
+class Transcriber(threading.Thread):
+    def __init__(self, cfg, model, capture, bridge, translator):
+        super().__init__(daemon=True)
+        s = cfg["stt"]
+        self.lang = s["models"][s["model"]].get("language") or None
+        self.interval = s["partial_interval_ms"] / 1000
+        self.drop = set(s.get("drop", []))
+        self.session = model.session()
+        self.capture = capture
+        self.bridge = bridge
+        self.translator = translator
+        self.finals = queue.Queue()
+        self.min_partial_frames = int(0.5 * SR / capture.frame)
+
+    def run(self):
+        last_partial = (None, 0, 0.0)
+        while True:
+            try:
+                uid, audio = self.finals.get(timeout=0.03)
+            except queue.Empty:
+                snap = self.capture.snapshot()
+                if not snap:
+                    continue
+                uid, n, u = snap
+                puid, pn, pt = last_partial
+                if n < self.min_partial_frames or (uid == puid and (n == pn or time.monotonic() - pt < self.interval)):
+                    continue
+                last_partial = (uid, n, time.monotonic())
+                text, lang = self._run(u.audio(n))
+                if self.finals.empty() and text:
+                    self.bridge.source.emit(uid, text, lang, False)
+                    self.translator.partial(uid, text, lang)
+                continue
+            text, lang = self._run(audio) if audio is not None else ("", "")
+            if not text:
+                self.bridge.drop.emit(uid)
+                continue
+            log(f"[{lang}] {text}")
+            self.bridge.source.emit(uid, text, lang, True)
+            self.translator.final(uid, text, lang)
+
+    def _run(self, audio):
+        try:
+            r = self.session.run(audio, language=self.lang)
+        except tc.TranscribeError as e:
+            log("stt failed:", e)
+            return "", ""
+        text = r.text.strip()
+        if text in self.drop:
+            text = ""
+        return text, r.language or self.lang or ""
+
+
+class LlamaServer:
+    def __init__(self, cfg, model):
+        srv = cfg["translate"]["server"]
+        self.port = srv["port"]
+        if self.healthy():
+            log(f"reusing llama-server already on :{self.port}")
+            self.proc = None
+            return
+        cmd = [str(ROOT / "vendor/llama.cpp/build/bin/llama-server"),
+               "-m", str(ROOT / model["file"]), "--host", "127.0.0.1", "--port", str(self.port),
+               "--device", srv["device"], "-ngl", str(srv["gpu_layers"]), "-c", str(srv["ctx"]),
+               "-np", "1", *srv.get("extra_args", [])]
+        self.logf = open(ROOT / "llama-server.log", "w")
+        self.proc = subprocess.Popen(cmd, stdout=self.logf, stderr=subprocess.STDOUT)
+        log("starting llama-server (log: llama-server.log)")
+        try:
+            while not self.healthy():
+                if self.proc.poll() is not None:
+                    sys.exit("llama-server exited, see llama-server.log")
+                time.sleep(0.5)
+        except BaseException:
+            self.proc.terminate()
+            raise
+        log("llama-server ready")
+
+    def healthy(self):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=1) as r:
+                return r.status == 200
+        except OSError:
+            return False
+
+    def stop(self):
+        if self.proc:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+
+
+class Translator(threading.Thread):
+    def __init__(self, cfg, port, bridge):
+        super().__init__(daemon=True)
+        t = cfg["translate"]
+        self.m = t["models"][t["model"]]
+        self.do_partial = t["partial"]
+        self.skip = set(t["skip_languages"])
+        self.history = collections.deque(maxlen=t["context_lines"])
+        self.port = port
+        self.bridge = bridge
+        self.cv = threading.Condition()
+        self.finals = collections.deque()
+        self.pending_partial = None
+        self.done_uids = set()
+
+    def final(self, uid, text, lang):
+        with self.cv:
+            self.finals.append((uid, text, lang))
+            self.done_uids.add(uid)
+            self.cv.notify()
+
+    def partial(self, uid, text, lang):
+        if not self.do_partial:
+            return
+        with self.cv:
+            self.pending_partial = (uid, text, lang)
+            self.cv.notify()
+
+    def run(self):
+        last_partial_text = None
+        while True:
+            with self.cv:
+                while not self.finals and not self.pending_partial:
+                    self.cv.wait()
+                if self.finals:
+                    job, is_final = self.finals.popleft(), True
+                else:
+                    job, is_final = self.pending_partial, False
+                    self.pending_partial = None
+                    if job[0] in self.done_uids or job[1] == last_partial_text:
+                        continue
+            uid, text, lang = job
+            if lang in self.skip:
+                if is_final:
+                    self.bridge.translation.emit(uid, "", True)
+                continue
+            if not is_final:
+                last_partial_text = text
+            abort = None if is_final else (lambda: bool(self.finals))
+            try:
+                out = self._translate(text, abort)
+            except OSError as e:
+                log("translation failed:", e)
+                continue
+            if out is None:
+                continue
+            if not is_final:
+                self.bridge.translation.emit(uid, out, False)
+            else:
+                log(f"  -> {out}")
+                if out:
+                    self.history.append((text, out))
+                self.bridge.translation.emit(uid, out, True)
+
+    def _translate(self, text, abort):
+        """Returns None if aborted."""
+        sampling = dict(self.m.get("sampling", {}))
+        if self.m["style"] == "vntl":
+            prompt = "".join(
+                f"<|start_header_id|>Japanese<|end_header_id|>\n\n{ja}<|eot_id|>"
+                f"<|start_header_id|>English<|end_header_id|>\n\n{en}<|eot_id|>"
+                for ja, en in self.history)
+            prompt += (f"<|start_header_id|>Japanese<|end_header_id|>\n\n{text}<|eot_id|>"
+                       "<|start_header_id|>English<|end_header_id|>\n\n")
+            path = "/completion"
+            body = {"prompt": prompt, "n_predict": 200, "stop": ["<|eot_id|>"], **sampling}
+            pick = lambda d: d.get("content", "")
+        else:
+            msgs = [{"role": "system", "content": self.m["system"]}]
+            for ja, en in self.history:
+                msgs += [{"role": "user", "content": ja}, {"role": "assistant", "content": en}]
+            msgs.append({"role": "user", "content": text})
+            path = "/v1/chat/completions"
+            # Some models append translator's notes after a blank line.
+            body = {"messages": msgs, "max_tokens": 200, "stop": ["\n\n"], **sampling}
+            pick = lambda d: (d.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
+        body.update(stream=True, cache_prompt=True)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            conn.request("POST", path, json.dumps(body), {"Content-Type": "application/json"})
+            resp = conn.getresponse()
+            out = ""
+            for line in resp:
+                if abort and abort():
+                    return None
+                line = line.strip()
+                if not line.startswith(b"data: ") or line == b"data: [DONE]":
+                    continue
+                out += pick(json.loads(line[6:]))
+            return out.strip()
+        finally:
+            conn.close()
+
+
+class NoTranslator:
+    def final(self, *a):
+        pass
+
+    def partial(self, *a):
+        pass
+
+
+class Overlay(QtWidgets.QWidget):
+    def __init__(self, cfg):
+        super().__init__(None, QtCore.Qt.WindowType.FramelessWindowHint
+                         | QtCore.Qt.WindowType.WindowStaysOnTopHint
+                         | QtCore.Qt.WindowType.Tool
+                         | QtCore.Qt.WindowType.X11BypassWindowManagerHint
+                         | QtCore.Qt.WindowType.WindowTransparentForInput)
+        self.o = o = cfg["overlay"]
+        self.translating = cfg["translate"]["enabled"]
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        screens = QtGui.QGuiApplication.screens()
+        screen = screens[o["screen"]] if 0 <= o["screen"] < len(screens) else QtGui.QGuiApplication.primaryScreen()
+        self.screen_geo = screen.geometry()
+        self.setFixedWidth(int(self.screen_geo.width() * o["width"]))
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        align = QtCore.Qt.AlignmentFlag.AlignLeft if o["align"] == "left" else QtCore.Qt.AlignmentFlag.AlignHCenter
+        self.rows = []
+        for i in range(o["history"] + 1):
+            scale = 1.0 if i == o["history"] else o["history_scale"]
+            src, tr = QtWidgets.QLabel(), QtWidgets.QLabel()
+            for lbl, size in ((src, o["source_size"]), (tr, o["translation_size"])):
+                lbl.setWordWrap(True)
+                lbl.setAlignment(align | QtCore.Qt.AlignmentFlag.AlignVCenter)
+                lbl.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+                f = QtGui.QFont(o["font"])
+                f.setPixelSize(int(size * scale))
+                f.setWeight(QtGui.QFont.Weight.DemiBold)
+                lbl.setFont(f)
+                lay.addWidget(lbl, alignment=align)
+            self.rows.append((src, tr, scale))
+        self.lines = collections.OrderedDict()
+        self.hide_timer = QtCore.QTimer(self, singleShot=True, timeout=self.hide)
+        self.render()
+
+    def _style(self, lbl, text, color, sticky=None, reserve=False):
+        """sticky: dict remembering this label's widest width for the current line,
+        so boxes only grow while a line is being revised. reserve: keep the row's
+        height even when empty so text below/above doesn't jump when it fills in."""
+        bg = self.o["background"] if text else "transparent"
+        lbl.setStyleSheet(f"color: {color}; background: {bg}; border-radius: 6px; padding: 2px 10px;")
+        lbl.setVisible(bool(text) or reserve)
+        lbl.setText(text or " ")
+        width = min(lbl.fontMetrics().horizontalAdvance(text) + 28, self.width())
+        if sticky is not None:
+            key = (id(lbl), lbl.font().pixelSize())
+            width = sticky[key] = max(width, sticky.get(key, 0))
+        lbl.setFixedWidth(width)
+        fm = lbl.fontMetrics()
+        text_h = fm.boundingRect(QtCore.QRect(0, 0, width - 20, 100000),
+                                 QtCore.Qt.TextFlag.TextWordWrap, text or " ").height()
+        lbl.setFixedHeight(text_h + 8)
+
+    def render(self):
+        visible = [v for v in self.lines.values() if v["src"]][-len(self.rows):]
+        visible = [None] * (len(self.rows) - len(visible)) + visible
+        for (src, tr, scale), v in zip(self.rows, visible):
+            if v is None:
+                self._style(src, "", "")
+                self._style(tr, "", "")
+                continue
+            sticky = v["widths"] if not v["tr_final"] else None
+            self._style(src, v["src"], self.o["source_color"] if v["final"] else self.o["partial_color"], sticky)
+            self._style(tr, v["tr"], self.o["translation_color"] if v["tr_final"] else self.o["partial_color"],
+                        sticky, reserve=self.translating)
+        self.adjustSize()
+        g = self.screen_geo
+        self.move(g.x() + (g.width() - self.width()) // 2,
+                  g.y() + g.height() - self.o["bottom_margin"] - self.height())
+        if any(visible):
+            self.show()
+            if self.o["hide_after"]:
+                self.hide_timer.start(int(self.o["hide_after"] * 1000))
+
+    def line(self, uid):
+        if uid not in self.lines:
+            self.lines[uid] = {"src": "", "final": False, "tr": "", "tr_final": False, "widths": {}}
+            while len(self.lines) > 20:
+                self.lines.popitem(last=False)
+        return self.lines[uid]
+
+    def on_source(self, uid, text, lang, final):
+        v = self.line(uid)
+        if v["final"] and not final:
+            return
+        v["src"], v["final"] = text, final
+        self.render()
+
+    def on_translation(self, uid, text, final):
+        v = self.line(uid)
+        if v["tr_final"]:
+            return
+        v["tr"], v["tr_final"] = text, final
+        self.render()
+
+    def on_drop(self, uid):
+        self.lines.pop(uid, None)
+        self.render()
+
+
+def main():
+    cfg = tomllib.loads((ROOT / "config.toml").read_text())
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--stt", help=f"one of {list(k for k in cfg['stt']['models'] if k != cfg['vad']['model'])}")
+    ap.add_argument("--translator", help=f"one of {list(cfg['translate']['models'])}")
+    ap.add_argument("--no-translate", action="store_true")
+    ap.add_argument("--no-partial", action="store_true", help="don't translate in-progress lines")
+    ap.add_argument("--file", help="play a media file through the pipeline instead of system audio")
+    ap.add_argument("-v", "--verbose", action="store_true", help="show native logs")
+    args = ap.parse_args()
+    if args.stt:
+        cfg["stt"]["model"] = args.stt
+    if args.translator:
+        cfg["translate"]["model"] = args.translator
+    if args.no_translate:
+        cfg["translate"]["enabled"] = False
+    if args.file:
+        cfg["audio"]["file"] = args.file
+    if args.no_partial:
+        cfg["translate"]["partial"] = False
+
+    if not args.verbose:
+        tc.set_log_callback(lambda level, msg: level == 3 and log("transcribe:", msg.strip()))
+
+    app = QtWidgets.QApplication(sys.argv)
+    bridge = Bridge()
+    overlay = Overlay(cfg)
+    bridge.source.connect(overlay.on_source)
+    bridge.translation.connect(overlay.on_translation)
+    bridge.drop.connect(overlay.on_drop)
+
+    stt = cfg["stt"]
+    models = stt["models"]
+    vad_model = tc.Model(ROOT / models[cfg["vad"]["model"]]["file"], backend="cpu")
+    log(f"loading STT model {stt['model']}")
+    stt_model = tc.Model(ROOT / models[stt["model"]]["file"], backend=stt["backend"],
+                         device=pick_device(stt["device"]))
+
+    server = capture = None
+    try:
+        if cfg["translate"]["enabled"]:
+            tm = cfg["translate"]["models"][cfg["translate"]["model"]]
+            log(f"translator {cfg['translate']['model']}")
+            server = LlamaServer(cfg, tm)
+            translator = Translator(cfg, server.port, bridge)
+            translator.start()
+        else:
+            translator = NoTranslator()
+
+        capture = Capture(cfg, vad_model, lambda uid, audio: transcriber.finals.put((uid, audio)))
+        transcriber = Transcriber(cfg, stt_model, capture, bridge, translator)
+        transcriber.start()
+        capture.start()
+        log("listening; Ctrl+C to quit")
+
+        signal.signal(signal.SIGINT, lambda *a: app.quit())
+        signal.signal(signal.SIGTERM, lambda *a: app.quit())
+        # Let the Python interpreter run so signal handlers fire while Qt's loop is idle.
+        tick = QtCore.QTimer(interval=200, timeout=lambda: None)
+        tick.start()
+        app.exec()
+    finally:
+        if capture:
+            capture.stop()
+        if server:
+            server.stop()
+
+
+if __name__ == "__main__":
+    main()

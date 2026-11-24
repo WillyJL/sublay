@@ -1,0 +1,112 @@
+# Paths are relative to this file. Model keys below are what `stt.model` /
+# `translate.model` select; `./fetch_models.py <key>...` downloads them.
+
+[audio]
+# Any PulseAudio/PipeWire source name; @DEFAULT_MONITOR@ follows the default output.
+source = "@DEFAULT_MONITOR@"
+
+[vad]
+model = "silero"
+threshold = 0.5
+# Silence this long ends a line.
+min_silence_ms = 500
+# Speech before onset that gets kept, so the first syllable isn't clipped.
+preroll_ms = 300
+# Lines shorter than this are dropped (coughs, clicks).
+min_speech_ms = 250
+# Force-split long lines at the quietest point in the last few seconds.
+max_segment_s = 12
+# Max boost applied to quiet audio before VAD (STT always gets the raw audio). 1 = off.
+agc_max_gain = 40
+
+[stt]
+model = "cohere"
+backend = "vulkan"
+device = "Vulkan0"
+# How often the in-progress line is re-transcribed. Doesn't affect the final pass.
+partial_interval_ms = 600
+# Exact-match outputs to discard (whisper hallucinates these on music/silence).
+drop = ["ご視聴ありがとうございました", "ご視聴ありがとうございました。", "チャンネル登録よろしくお願いします"]
+
+[stt.models.cohere]
+# Best measured on conversational Japanese. No auto-detect: language is fixed.
+file = "models/cohere-transcribe-03-2026-Q8_0.gguf"
+url = "https://huggingface.co/handy-computer/cohere-transcribe-03-2026-gguf/resolve/main/cohere-transcribe-03-2026-Q8_0.gguf"
+language = "ja"
+
+[stt.models.whisper]
+# Auto-detects ~100 languages.
+file = "models/whisper-large-v3-Q8_0.gguf"
+url = "https://huggingface.co/handy-computer/whisper-large-v3-gguf/resolve/main/whisper-large-v3-Q8_0.gguf"
+language = ""
+
+[stt.models.qwen3asr]
+# Auto-detects 30 languages.
+file = "models/Qwen3-ASR-1.7B-Q8_0.gguf"
+url = "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf"
+language = ""
+
+[stt.models.silero]
+file = "models/silero-vad-v6.2-F32.gguf"
+url = "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/main/silero-vad-v6.2-F32.gguf"
+
+[translate]
+model = "sugoi"
+enabled = true
+# Translate the in-progress line too. Finals always preempt partials.
+partial = true
+# Previous finished lines (with their translations) sent as context.
+context_lines = 8
+# Languages that are shown as-is without translation.
+skip_languages = ["en"]
+
+[translate.server]
+port = 8737
+device = "Vulkan0"
+ctx = 4096
+gpu_layers = 99
+extra_args = ["--flash-attn", "on"]
+
+[translate.models.sugoi]
+# Qwen2.5-14B tuned for JA->EN game/VN text.
+file = "models/Sugoi-14B-Ultra-Q4_K_M.gguf"
+url = "https://huggingface.co/sugoitoolkit/Sugoi-14B-Ultra-GGUF/resolve/main/Sugoi-14B-Ultra-Q4_K_M.gguf"
+style = "chat"
+system = "You are a professional localizer whose primary goal is to translate Japanese to English. You should use colloquial, slang or vulgar vocabulary if it makes the translation more accurate. Always respond in English."
+sampling = { temperature = 0.1, top_k = 40, top_p = 0.95, min_p = 0.05, repeat_penalty = 1.1 }
+
+[translate.models.shisa]
+# Shisa V2.1 (Phi-4 14B), bilingual JA/EN general model; strong on JP-TL-Bench.
+file = "models/shisa-v2.1-unphi4-14b-Q4_K_M.gguf"
+url = "https://huggingface.co/XpressAI/shisa-v2.1-unphi4-14b-GGUF/resolve/main/shisa-v2.1-unphi4-14b-Q4_K_M.gguf"
+style = "chat"
+system = "You are an expert Japanese-to-English subtitle translator. Translate each line the user sends into natural, idiomatic English that matches the speaker's tone and register. Keep colloquialisms, slang and vulgarity as they are; never soften, censor, or comment. Output only the translated line: no notes, explanations, quotes, or alternatives."
+sampling = { temperature = 0.2, top_p = 0.95, min_p = 0.05 }
+
+[translate.models.vntl]
+# LLaMA-3 8B tuned on visual novel lines; literal but faithful. Uses its own raw prompt format.
+file = "models/vntl-llama3-8b-v2-hf-q8_0.gguf"
+url = "https://huggingface.co/lmg-anon/vntl-llama3-8b-v2-gguf/resolve/main/vntl-llama3-8b-v2-hf-q8_0.gguf"
+style = "vntl"
+sampling = { temperature = 0.0 }
+
+[overlay]
+# Index into the screen list Qt reports; -1 = primary.
+screen = -1
+# "left": lines grow rightward from a fixed edge, so in-progress text doesn't slide around.
+# "center": classic subtitle look, but boxes re-center as text changes.
+align = "left"
+# Fraction of the screen width the text may use before wrapping (the block is centered on screen).
+width = 0.5
+bottom_margin = 80
+history = 2
+font = "Noto Sans CJK JP"
+source_size = 26
+translation_size = 24
+history_scale = 0.8
+background = "rgba(0, 0, 0, 150)"
+source_color = "#ffffff"
+partial_color = "#b0b0b0"
+translation_color = "#ffe9a8"
+# Seconds after the last line before the overlay fades out. 0 = never.
+hide_after = 8
