@@ -4,6 +4,7 @@ import collections
 import http.client
 import json
 import queue
+import re
 import signal
 import subprocess
 import sys
@@ -34,8 +35,8 @@ def pick_device(name):
 
 
 class Bridge(QtCore.QObject):
-    # uid, text, language, final
-    source = QtCore.pyqtSignal(int, str, str, bool)
+    # uid, text, language, final, draft
+    source = QtCore.pyqtSignal(int, str, str, bool, bool)
     # uid, text, final
     translation = QtCore.pyqtSignal(int, str, bool)
     drop = QtCore.pyqtSignal(int)
@@ -44,6 +45,7 @@ class Bridge(QtCore.QObject):
 @dataclass
 class Utterance:
     uid: int
+    start: int
     frames: list = field(default_factory=list)
     probs: list = field(default_factory=list)
 
@@ -75,6 +77,7 @@ class Capture(threading.Thread):
         self.lock = threading.Lock()
         self.current = None
         self.next_uid = 0
+        self.pos = 0
         self.proc = None
 
     def snapshot(self):
@@ -82,8 +85,8 @@ class Capture(threading.Thread):
             u = self.current
             return (u.uid, len(u.frames), u) if u else None
 
-    def _new(self, frames=(), probs=()):
-        u = Utterance(self.next_uid, list(frames), list(probs))
+    def _new(self, start, frames=(), probs=()):
+        u = Utterance(self.next_uid, start, list(frames), list(probs))
         self.next_uid += 1
         return u
 
@@ -106,7 +109,7 @@ class Capture(threading.Thread):
                 with self.lock:
                     u, self.current = self.current, None
                 if u:
-                    self.on_final(u.uid, u.audio())
+                    self.on_final(u.uid, u.audio(), u.start, u.start + len(u.frames))
                 return
             a = np.frombuffer(buf, np.float32).copy()
             pending_a.append(a)
@@ -116,11 +119,13 @@ class Capture(threading.Thread):
             pending_p.extend(self.vad.stream_feed(a * gain).probs)
             while pending_p and pending_a:
                 a, p = pending_a.popleft(), pending_p.popleft()
+                self.pos += 1
                 with self.lock:
                     u = self.current
                     if u is None:
                         if p >= self.th:
-                            self.current = self._new([*self.preroll, a], [0.0] * len(self.preroll) + [p])
+                            self.current = self._new(self.pos - 1 - len(self.preroll), [*self.preroll, a],
+                                                     [0.0] * len(self.preroll) + [p])
                             self.preroll.clear()
                             silence, speech = 0, 1
                         else:
@@ -143,14 +148,14 @@ class Capture(threading.Thread):
                     elif len(u.frames) >= self.max_frames:
                         tail = u.probs[-self.split_window:]
                         cut = len(u.frames) - len(tail) + int(np.argmin(tail)) + 1
-                        self.current = self._new(u.frames[cut:], u.probs[cut:])
+                        self.current = self._new(u.start + cut, u.frames[cut:], u.probs[cut:])
                         done = (u, cut)
                         speech = len(self.current.frames)
                 if done:
                     u, n = done
-                    self.on_final(u.uid, u.audio(n))
+                    self.on_final(u.uid, u.audio(n), u.start, u.start + n)
                 elif discard is not None:
-                    self.on_final(discard, None)
+                    self.on_final(discard, None, 0, 0)
 
     def stop(self):
         if self.proc:
@@ -164,6 +169,15 @@ class Transcriber(threading.Thread):
         self.lang = s["models"][s["model"]].get("language") or None
         self.interval = s["partial_interval_ms"] / 1000
         self.drop = set(s.get("drop", []))
+        ln = cfg["lines"]
+        self.drop_re = re.compile(ln["drop_regex"]) if ln["drop_regex"] else None
+        self.promote_after = ln["promote_after_s"]
+        self.merge_gap = ln["merge_gap_s"]
+        self.merge_max = ln["merge_max_s"]
+        self.sentence_end = tuple(ln["sentence_end"])
+        self.fs = capture.frame / SR
+        # Last shown line: uid, audio, text, end (s). Candidate for joining with the next.
+        self.prev = None
         self.session = model.session()
         self.capture = capture
         self.bridge = bridge
@@ -171,11 +185,17 @@ class Transcriber(threading.Thread):
         self.finals = queue.Queue()
         self.min_partial_frames = int(0.5 * SR / capture.frame)
 
+    def _continues(self, start_s, dur_s):
+        p = self.prev
+        return bool(p and self.merge_gap > 0 and not p["text"].endswith(self.sentence_end)
+                    and start_s - p["end"] <= self.merge_gap
+                    and len(p["audio"]) / SR + dur_s <= self.merge_max)
+
     def run(self):
         last_partial = (None, 0, 0.0)
         while True:
             try:
-                uid, audio = self.finals.get(timeout=0.03)
+                uid, audio, start, end = self.finals.get(timeout=0.03)
             except queue.Empty:
                 snap = self.capture.snapshot()
                 if not snap:
@@ -186,16 +206,38 @@ class Transcriber(threading.Thread):
                     continue
                 last_partial = (uid, n, time.monotonic())
                 text, lang = self._run(u.audio(n))
+                dur = n * self.fs
+                draft = dur < self.promote_after or self._continues(u.start * self.fs, dur)
                 if self.finals.empty() and text:
-                    self.bridge.source.emit(uid, text, lang, False)
-                    self.translator.partial(uid, text, lang)
+                    self.bridge.source.emit(uid, text, lang, False, draft)
+                    if not draft:
+                        self.translator.partial(uid, text, lang)
                 continue
-            text, lang = self._run(audio) if audio is not None else ("", "")
+            if audio is None:
+                self.bridge.drop.emit(uid)
+                continue
+            start_s, end_s = start * self.fs, end * self.fs
+            text, lang = self._run(audio)
             if not text:
                 self.bridge.drop.emit(uid)
                 continue
+            if self._continues(start_s, len(audio) / SR):
+                # Re-transcribing the joined audio fixes words split at the cut, but the model
+                # sometimes invents an ending for it; fall back to gluing the halves if it grew.
+                p = self.prev
+                gap = np.zeros(int(min(start_s - p["end"], 0.3) * SR), np.float32)
+                joined = np.concatenate([p["audio"], gap, audio])
+                glued = p["text"] + text
+                jtext, _ = self._run(joined)
+                self.bridge.drop.emit(uid)
+                uid, audio = p["uid"], joined
+                tail = lambda t: re.sub(r"[\W_]+", "", t)[-3:]
+                ok = (jtext and tail(jtext) == tail(text)
+                      and len(jtext) - len(p["text"]) <= len(text) * 1.5 + 3)
+                text = jtext if ok else glued
+            self.prev = {"uid": uid, "audio": audio, "text": text, "end": end_s}
             log(f"[{lang}] {text}")
-            self.bridge.source.emit(uid, text, lang, True)
+            self.bridge.source.emit(uid, text, lang, True, False)
             self.translator.final(uid, text, lang)
 
     def _run(self, audio):
@@ -205,7 +247,7 @@ class Transcriber(threading.Thread):
             log("stt failed:", e)
             return "", ""
         text = r.text.strip()
-        if text in self.drop:
+        if text in self.drop or (self.drop_re and self.drop_re.fullmatch(text)):
             text = ""
         return text, r.language or self.lang or ""
 
@@ -293,6 +335,9 @@ class Translator(threading.Thread):
                     if job[0] in self.done_uids or job[1] == last_partial_text:
                         continue
             uid, text, lang = job
+            if is_final:
+                self.history = collections.deque((h for h in self.history if h[0] != uid),
+                                                 maxlen=self.history.maxlen)
             if lang in self.skip:
                 if is_final:
                     self.bridge.translation.emit(uid, "", True)
@@ -312,7 +357,7 @@ class Translator(threading.Thread):
             else:
                 log(f"  -> {out}")
                 if out:
-                    self.history.append((text, out))
+                    self.history.append((uid, text, out))
                 self.bridge.translation.emit(uid, out, True)
 
     def _translate(self, text, abort):
@@ -322,7 +367,7 @@ class Translator(threading.Thread):
             prompt = "".join(
                 f"<|start_header_id|>Japanese<|end_header_id|>\n\n{ja}<|eot_id|>"
                 f"<|start_header_id|>English<|end_header_id|>\n\n{en}<|eot_id|>"
-                for ja, en in self.history)
+                for _, ja, en in self.history)
             prompt += (f"<|start_header_id|>Japanese<|end_header_id|>\n\n{text}<|eot_id|>"
                        "<|start_header_id|>English<|end_header_id|>\n\n")
             path = "/completion"
@@ -330,7 +375,7 @@ class Translator(threading.Thread):
             pick = lambda d: d.get("content", "")
         else:
             msgs = [{"role": "system", "content": self.m["system"]}]
-            for ja, en in self.history:
+            for _, ja, en in self.history:
                 msgs += [{"role": "user", "content": ja}, {"role": "assistant", "content": en}]
             msgs.append({"role": "user", "content": text})
             path = "/v1/chat/completions"
@@ -396,6 +441,14 @@ class Overlay(QtWidgets.QWidget):
                 lbl.setFont(f)
                 lay.addWidget(lbl, alignment=align)
             self.rows.append((src, tr, scale))
+        self.draft = QtWidgets.QLabel()
+        self.draft.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.draft.setAlignment(align | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        f = QtGui.QFont(o["font"])
+        f.setPixelSize(int(o["source_size"] * o["draft_scale"]))
+        self.draft.setFont(f)
+        self.draft.setFixedHeight(self.draft.fontMetrics().height() + 8)
+        lay.addWidget(self.draft, alignment=align)
         self.lines = collections.OrderedDict()
         self.hide_timer = QtCore.QTimer(self, singleShot=True, timeout=self.hide)
         self.render()
@@ -419,7 +472,9 @@ class Overlay(QtWidgets.QWidget):
         lbl.setFixedHeight(text_h + 8)
 
     def render(self):
-        visible = [v for v in self.lines.values() if v["src"]][-len(self.rows):]
+        shown = [v for v in self.lines.values() if v["src"]]
+        draft = shown[-1] if shown and shown[-1]["draft"] else None
+        visible = [v for v in shown if not v["draft"]][-len(self.rows):]
         visible = [None] * (len(self.rows) - len(visible)) + visible
         for (src, tr, scale), v in zip(self.rows, visible):
             if v is None:
@@ -430,27 +485,41 @@ class Overlay(QtWidgets.QWidget):
             self._style(src, v["src"], self.o["source_color"] if v["final"] else self.o["partial_color"], sticky)
             self._style(tr, v["tr"], self.o["translation_color"] if v["tr_final"] else self.o["partial_color"],
                         sticky, reserve=self.translating)
+        # Single line, always reserved, eliding from the left so the newest words stay visible.
+        text = draft["src"] if draft else ""
+        fm = self.draft.fontMetrics()
+        text = fm.elidedText(text, QtCore.Qt.TextElideMode.ElideLeft, self.width() - 28)
+        self.draft.setText(text)
+        self.draft.setFixedWidth(min(fm.horizontalAdvance(text) + 28, self.width()))
+        bg = self.o["background"] if text else "transparent"
+        self.draft.setStyleSheet(f"color: {self.o['partial_color']}; background: {bg}; "
+                                 "border-radius: 6px; padding: 2px 10px;")
         self.adjustSize()
         g = self.screen_geo
         self.move(g.x() + (g.width() - self.width()) // 2,
                   g.y() + g.height() - self.o["bottom_margin"] - self.height())
-        if any(visible):
+        if any(visible) or draft:
             self.show()
             if self.o["hide_after"]:
                 self.hide_timer.start(int(self.o["hide_after"] * 1000))
 
     def line(self, uid):
         if uid not in self.lines:
-            self.lines[uid] = {"src": "", "final": False, "tr": "", "tr_final": False, "widths": {}}
+            self.lines[uid] = {"src": "", "final": False, "draft": True, "tr": "", "tr_final": False,
+                               "widths": {}}
             while len(self.lines) > 20:
                 self.lines.popitem(last=False)
         return self.lines[uid]
 
-    def on_source(self, uid, text, lang, final):
+    def on_source(self, uid, text, lang, final, draft):
         v = self.line(uid)
         if v["final"] and not final:
             return
+        if final and v["final"] and text != v["src"]:
+            # Joined with a continuation: the old translation stays up until the new one lands.
+            v["tr_final"] = False
         v["src"], v["final"] = text, final
+        v["draft"] = v["draft"] and draft
         self.render()
 
     def on_translation(self, uid, text, final):
@@ -514,7 +583,7 @@ def main():
         else:
             translator = NoTranslator()
 
-        capture = Capture(cfg, vad_model, lambda uid, audio: transcriber.finals.put((uid, audio)))
+        capture = Capture(cfg, vad_model, lambda *final: transcriber.finals.put(final))
         transcriber = Transcriber(cfg, stt_model, capture, bridge, translator)
         transcriber.start()
         capture.start()
