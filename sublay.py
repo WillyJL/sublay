@@ -109,7 +109,7 @@ class Capture(threading.Thread):
                 with self.lock:
                     u, self.current = self.current, None
                 if u:
-                    self.on_final(u.uid, u.audio(), u.start, u.start + len(u.frames))
+                    self.on_final(u.uid, u.audio(), u.start, u.start + len(u.frames), False)
                 return
             a = np.frombuffer(buf, np.float32).copy()
             pending_a.append(a)
@@ -138,6 +138,7 @@ class Capture(threading.Thread):
                     else:
                         silence, speech = 0, speech + 1
                     done = discard = None
+                    forced = False
                     if silence >= self.silence_frames:
                         self.current = None
                         keep = len(u.frames) - silence + min(silence, 6)
@@ -150,12 +151,13 @@ class Capture(threading.Thread):
                         cut = len(u.frames) - len(tail) + int(np.argmin(tail)) + 1
                         self.current = self._new(u.start + cut, u.frames[cut:], u.probs[cut:])
                         done = (u, cut)
+                        forced = True
                         speech = len(self.current.frames)
                 if done:
                     u, n = done
-                    self.on_final(u.uid, u.audio(n), u.start, u.start + n)
+                    self.on_final(u.uid, u.audio(n), u.start, u.start + n, forced)
                 elif discard is not None:
-                    self.on_final(discard, None, 0, 0)
+                    self.on_final(discard, None, 0, 0, False)
 
     def stop(self):
         if self.proc:
@@ -175,8 +177,11 @@ class Transcriber(threading.Thread):
         self.merge_gap = ln["merge_gap_s"]
         self.merge_max = ln["merge_max_s"]
         self.sentence_end = tuple(ln["sentence_end"])
+        self.short_chars = ln["short_line_chars"]
+        self.open_endings = tuple(ln["open_translation_endings"])
         self.fs = capture.frame / SR
-        # Last shown line: uid, audio, text, end (s). Candidate for joining with the next.
+        # Last shown line: uid, audio, text, end (s), open (its translation trails off).
+        # Candidate for joining with the next.
         self.prev = None
         self.session = model.session()
         self.capture = capture
@@ -185,17 +190,27 @@ class Transcriber(threading.Thread):
         self.finals = queue.Queue()
         self.min_partial_frames = int(0.5 * SR / capture.frame)
 
-    def _continues(self, start_s, dur_s):
+    def _short(self, text):
+        return len(re.sub(r"[\W_]+", "", text)) <= self.short_chars
+
+    def _continues(self, start_s, dur_s, text):
         p = self.prev
-        return bool(p and self.merge_gap > 0 and not p["text"].endswith(self.sentence_end)
-                    and start_s - p["end"] <= self.merge_gap
-                    and len(p["audio"]) / SR + dur_s <= self.merge_max)
+        if not (p and self.merge_gap > 0 and start_s - p["end"] <= self.merge_gap
+                and len(p["audio"]) / SR + dur_s <= self.merge_max):
+            return False
+        return (not p["text"].endswith(self.sentence_end) or p["open"] or p["forced"]
+                or self._short(p["text"]) or self._short(text))
+
+    def translated(self, uid, text, out):
+        p = self.prev
+        if p and p["uid"] == uid and p["text"] == text:
+            p["open"] = out.rstrip().endswith(self.open_endings)
 
     def run(self):
         last_partial = (None, 0, 0.0)
         while True:
             try:
-                uid, audio, start, end = self.finals.get(timeout=0.03)
+                uid, audio, start, end, forced = self.finals.get(timeout=0.03)
             except queue.Empty:
                 snap = self.capture.snapshot()
                 if not snap:
@@ -207,7 +222,7 @@ class Transcriber(threading.Thread):
                 last_partial = (uid, n, time.monotonic())
                 text, lang = self._run(u.audio(n))
                 dur = n * self.fs
-                draft = dur < self.promote_after or self._continues(u.start * self.fs, dur)
+                draft = dur < self.promote_after or self._continues(u.start * self.fs, dur, text)
                 if self.finals.empty() and text:
                     self.bridge.source.emit(uid, text, lang, False, draft)
                     if not draft:
@@ -221,7 +236,7 @@ class Transcriber(threading.Thread):
             if not text:
                 self.bridge.drop.emit(uid)
                 continue
-            if self._continues(start_s, len(audio) / SR):
+            if self._continues(start_s, len(audio) / SR, text):
                 # Re-transcribing the joined audio fixes words split at the cut, but the model
                 # sometimes invents an ending for it; fall back to gluing the halves if it grew.
                 p = self.prev
@@ -232,10 +247,13 @@ class Transcriber(threading.Thread):
                 self.bridge.drop.emit(uid)
                 uid, audio = p["uid"], joined
                 tail = lambda t: re.sub(r"[\W_]+", "", t)[-3:]
-                ok = (jtext and tail(jtext) == tail(text)
-                      and len(jtext) - len(p["text"]) <= len(text) * 1.5 + 3)
+                ok = jtext and (len(jtext) <= len(glued) + 2 or (
+                    tail(jtext) == tail(text) and len(jtext) - len(p["text"]) <= len(text) * 1.5 + 3))
                 text = jtext if ok else glued
-            self.prev = {"uid": uid, "audio": audio, "text": text, "end": end_s}
+            # A forced split (max_segment_s) cuts mid-speech, and the STT tends to invent a
+            # sentence end for it, so it's always joinable.
+            self.prev = {"uid": uid, "audio": audio, "text": text, "end": end_s, "open": False,
+                         "forced": forced}
             log(f"[{lang}] {text}")
             self.bridge.source.emit(uid, text, lang, True, False)
             self.translator.final(uid, text, lang)
@@ -307,6 +325,7 @@ class Translator(threading.Thread):
         self.finals = collections.deque()
         self.pending_partial = None
         self.done_uids = set()
+        self.on_final_translation = lambda uid, text, out: None
 
     def final(self, uid, text, lang):
         with self.cv:
@@ -359,6 +378,7 @@ class Translator(threading.Thread):
                 if out:
                     self.history.append((uid, text, out))
                 self.bridge.translation.emit(uid, out, True)
+                self.on_final_translation(uid, text, out)
 
     def _translate(self, text, abort):
         """Returns None if aborted."""
@@ -585,6 +605,7 @@ def main():
 
         capture = Capture(cfg, vad_model, lambda *final: transcriber.finals.put(final))
         transcriber = Transcriber(cfg, stt_model, capture, bridge, translator)
+        translator.on_final_translation = transcriber.translated
         transcriber.start()
         capture.start()
         log("listening; Ctrl+C to quit")

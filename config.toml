@@ -60,8 +60,13 @@ merge_gap_s = 2.5
 # Don't join past this much audio.
 merge_max_s = 20
 sentence_end = ["。", "．", ".", "！", "!", "？", "?", "…", "♪", "」", "』", "♡"]
-# Lines that fully match this are dropped: laughter, "(笑)", "www". "" = off.
-drop_regex = '[\s。、．.,…・ー〜~！!？?♪♡()（）「」笑草wWｗはハひヒふフへヘほホっッ]*'
+# Lines with at most this many characters (punctuation excluded) join the line before them
+# and stay open for the next one, whatever their punctuation. 0 = off.
+short_line_chars = 4
+# A line whose translation ends with one of these is treated as unfinished too.
+open_translation_endings = ["...", "…", "—", "-", ","]
+# Lines that fully match this are dropped: laughter (ふふっ, アハハハ。), "(笑)", "www". "" = off.
+drop_regex = '[\s。、．.,…・ー〜~！!？?♪♡()（）「」笑草wWｗ]*|[\s。、．.,…・ー〜~！!？?♪♡()（）「」]*(?:[はハひヒふフへヘほホ][っッー〜~]*){2,}[\s。、．.,…・ー〜~！!？?♪♡()（）「」っッ]*|[あアえエうウ][っッー]*(?:[はハひヒふフへヘほホ]{2}|[はハひヒふフへヘほホ][っッ])[\s。、．.,…・ー〜~！!？?♪♡()（）「」はハひヒふフへヘほホっッ]*'
 
 [translate]
 model = "sugoi"
