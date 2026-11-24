@@ -178,6 +178,9 @@ class Transcriber(threading.Thread):
         self.merge_max = ln["merge_max_s"]
         self.sentence_end = tuple(ln["sentence_end"])
         self.short_chars = ln["short_line_chars"]
+        self.keep_promoted = ln["keep_promoted"]
+        # uid -> (text, lang) of the last partial shown as a promoted (non-draft) line.
+        self.promoted = {}
         self.open_endings = tuple(ln["open_translation_endings"])
         self.fs = capture.frame / SR
         # Last shown line: uid, audio, text, end (s), open (its translation trails off).
@@ -226,17 +229,23 @@ class Transcriber(threading.Thread):
                 if self.finals.empty() and text:
                     self.bridge.source.emit(uid, text, lang, False, draft)
                     if not draft:
+                        self.promoted[uid] = (text, lang)
                         self.translator.partial(uid, text, lang)
                 continue
-            if audio is None:
-                self.bridge.drop.emit(uid)
-                continue
-            start_s, end_s = start * self.fs, end * self.fs
-            text, lang = self._run(audio)
+            kept = self.promoted.pop(uid, None) if self.keep_promoted else None
+            text, lang = self._run(audio) if audio is not None else ("", "")
+            if not text and kept:
+                # Already promoted on screen: keep it rather than letting it vanish.
+                text, lang = kept
             if not text:
                 self.bridge.drop.emit(uid)
                 continue
-            if self._continues(start_s, len(audio) / SR, text):
+            if audio is None:
+                self.bridge.source.emit(uid, text, lang, True, False)
+                self.translator.final(uid, text, lang)
+                continue
+            start_s, end_s = start * self.fs, end * self.fs
+            if not kept and self._continues(start_s, len(audio) / SR, text):
                 # Re-transcribing the joined audio fixes words split at the cut, but the model
                 # sometimes invents an ending for it; fall back to gluing the halves if it grew.
                 p = self.prev
@@ -445,7 +454,7 @@ class Overlay(QtWidgets.QWidget):
         self.setFixedWidth(int(self.screen_geo.width() * o["width"]))
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
+        lay.setSpacing(0)
         align = QtCore.Qt.AlignmentFlag.AlignLeft if o["align"] == "left" else QtCore.Qt.AlignmentFlag.AlignHCenter
         self.rows = []
         for i in range(o["history"] + 1):
@@ -460,6 +469,9 @@ class Overlay(QtWidgets.QWidget):
                 f.setWeight(QtGui.QFont.Weight.DemiBold)
                 lbl.setFont(f)
                 lay.addWidget(lbl, alignment=align)
+                if lbl is src:
+                    lay.addSpacing(o["line_spacing"])
+            lay.addSpacing(o["history_spacing"])
             self.rows.append((src, tr, scale))
         self.draft = QtWidgets.QLabel()
         self.draft.setTextFormat(QtCore.Qt.TextFormat.PlainText)

@@ -70,6 +70,9 @@ sentence_end = ["。", "．", ".", "！", "!", "？", "?", "…", "♪", "」", 
 short_line_chars = 6
 # A line whose translation ends with one of these is treated as unfinished too.
 open_translation_endings = ["...", "…", "—", "-", ","]
+# Once a draft has been promoted to a full line it stays: an empty or dropped final keeps
+# its last in-progress text, and it's never joined into the line above.
+keep_promoted = true
 # Lines that fully match this are dropped: laughter (ふふっ, アハハハ。), "(笑)", "www". "" = off.
 drop_regex = '[\s。、．.,…・ー〜~！!？?♪♡()（）「」笑草wWｗ]*|[\s。、．.,…・ー〜~！!？?♪♡()（）「」]*(?:[はハひヒふフへヘほホ][っッー〜~]*){2,}[\s。、．.,…・ー〜~！!？?♪♡()（）「」っッ]*|[あアえエうウ][っッー]*(?:[はハひヒふフへヘほホ]{2}|[はハひヒふフへヘほホ][っッ])[\s。、．.,…・ー〜~！!？?♪♡()（）「」はハひヒふフへヘほホっッ]*'
 
@@ -127,6 +130,9 @@ font = "Noto Sans CJK JP"
 source_size = 26
 translation_size = 24
 history_scale = 0.8
+# Pixels between a line and its translation, and between consecutive lines (and the draft slot).
+line_spacing = 6
+history_spacing = 12
 # Draft (unconfirmed) line font size relative to source_size.
 draft_scale = 0.7
 background = "rgba(0, 0, 0, 150)"
