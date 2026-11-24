@@ -7,17 +7,17 @@ source = "@DEFAULT_MONITOR@"
 
 [vad]
 model = "silero"
-threshold = 0.5
+threshold = 0.25
 # Silence this long ends a line.
-min_silence_ms = 500
+min_silence_ms = 750
 # Speech before onset that gets kept, so the first syllable isn't clipped.
-preroll_ms = 300
+preroll_ms = 500
 # Lines shorter than this are dropped (coughs, clicks).
-min_speech_ms = 250
+min_speech_ms = 150
 # Force-split long lines at the quietest point in the last few seconds.
 max_segment_s = 12
 # Max boost applied to quiet audio before VAD (STT always gets the raw audio). 1 = off.
-agc_max_gain = 40
+agc_max_gain = 80
 
 [stt]
 model = "cohere"
@@ -53,10 +53,10 @@ url = "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/main/s
 [lines]
 # A new line shows as a small draft under the current one until it has lasted this long
 # or its final transcription is non-empty, so chuckles and blips don't push text around.
-promote_after_s = 2.0
+promote_after_s = 4.0
 # A finished line not ending in one of `sentence_end` is joined with the next line if that
 # starts within this many seconds; both are re-transcribed and re-translated together. 0 = off.
-merge_gap_s = 1.5
+merge_gap_s = 2.5
 # Don't join past this much audio.
 merge_max_s = 20
 sentence_end = ["。", "．", ".", "！", "!", "？", "?", "…", "♪", "」", "』", "♡"]
