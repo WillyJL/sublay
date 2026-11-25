@@ -1,0 +1,17 @@
+# ./run.sh -p ru
+
+[vad]
+# GigaAM transcribes silence and noise to nothing, so feeding it everything is free.
+gate = false
+
+[stt]
+model = "gigaam"
+drop = ["Продолжение следует...", "Субтитры сделал DimaTorzok", "Редактор субтитров А.Синецкая"]
+
+[lines]
+# Laughter (ха-ха, хех, хи-хи), "(смех)".
+drop_regex = '(?i)[\s.,!?…\-–—()*]*(?:(?:х[аеиоыэ]+х?|смех)[\s.,!?…\-–—()*]*)*'
+short_line_chars = 6
+
+[translate]
+model = "gemma"

@@ -1,0 +1,15 @@
+# ./run.sh -p zh
+
+[stt]
+# Auto-detects, so English stays English. `--stt funasr` for heavy accents/dialects.
+model = "qwen3asr"
+
+[lines]
+# Laughter (哈哈, 嘿嘿, 呵呵), fillers (嗯, 呃; Qwen3-ASR also emits 嗯。 on silence), "(笑)".
+drop_regex = '[\s。，、．.,…！!？?~～♪()（）「」笑哈呵嘿嘻嗯呃]*'
+# Chinese packs more per character than Japanese kana.
+short_line_chars = 3
+
+[translate]
+# `--translator qwen` is close behind.
+model = "gemma"

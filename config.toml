@@ -60,6 +60,20 @@ file = "models/Qwen3-ASR-1.7B-Q8_0.gguf"
 url = "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf"
 language = ""
 
+[stt.models.gigaam]
+# Russian only; best for it. Non-autoregressive, so it doesn't hallucinate on silence/noise.
+file = "models/gigaam-v3-e2e-rnnt-Q8_0.gguf"
+url = "https://huggingface.co/handy-computer/gigaam-v3-e2e-rnnt-gguf/resolve/main/gigaam-v3-e2e-rnnt-Q8_0.gguf"
+language = ""
+
+[stt.models.funasr]
+# Mandarin (+ Chinese dialects/accents, en, ja). Hallucinates whole sentences on silence.
+file = "models/Fun-ASR-Nano-2512-Q8_0.gguf"
+url = "https://huggingface.co/handy-computer/Fun-ASR-Nano-2512-gguf/resolve/main/Fun-ASR-Nano-2512-Q8_0.gguf"
+language = ""
+# Extra transcribe_cpp Session.run() options. ITN adds punctuation and digits.
+run = { itn = "on" }
+
 [stt.models.silero]
 file = "models/silero-vad-v6.2-F32.gguf"
 url = "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/main/silero-vad-v6.2-F32.gguf"
@@ -128,6 +142,34 @@ file = "models/vntl-llama3-8b-v2-hf-q8_0.gguf"
 url = "https://huggingface.co/lmg-anon/vntl-llama3-8b-v2-gguf/resolve/main/vntl-llama3-8b-v2-hf-q8_0.gguf"
 style = "vntl"
 sampling = { temperature = 0.0 }
+
+[translate.models.hymt]
+# Tencent Hy-MT3 7B: dedicated translation model, 102 languages. No system prompt; the
+# instruction goes into every user turn via `prompt`.
+file = "models/Hy-MT3-7B-Q8_0.gguf"
+url = "https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/main/Hy-MT3-7B-Q8_0.gguf"
+style = "chat"
+prompt = "Translate the following text into English. Note that you should only output the translated result without any additional explanation:\n\n{text}"
+sampling = { temperature = 0.3, top_p = 0.6, top_k = 20, repeat_penalty = 1.05 }
+
+[translate.models.gemma]
+# Gemma 4 12B, uncensored. General model, strong at Russian.
+file = "models/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf"
+url = "https://huggingface.co/HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced/resolve/main/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf"
+style = "chat"
+system = "You are an expert subtitle translator. Translate each line the user sends into natural, idiomatic English that matches the speaker's tone and register. Keep colloquialisms, slang and vulgarity as they are; never soften, censor, or comment. Output only the translated line itself, without quotation marks, notes, or parentheses."
+sampling = { temperature = 0.2, top_p = 0.95, min_p = 0.05 }
+# Extra fields for the chat completion request.
+request = { chat_template_kwargs = { enable_thinking = false } }
+
+[translate.models.qwen]
+# Qwen3.5 9B, abliterated (uncensored). Native Chinese.
+file = "models/Huihui-Qwen3.5-9B-abliterated.Q6_K.gguf"
+url = "https://huggingface.co/mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-9B-abliterated.Q6_K.gguf"
+style = "chat"
+system = "You are an expert subtitle translator. Translate each line the user sends into natural, idiomatic English that matches the speaker's tone and register. Keep colloquialisms, slang and vulgarity as they are; never soften, censor, or comment. Output only the translated line itself, without quotation marks, notes, or parentheses."
+sampling = { temperature = 0.2, top_p = 0.95, min_p = 0.05 }
+request = { chat_template_kwargs = { enable_thinking = false } }
 
 [overlay]
 # Index into the screen list Qt reports; -1 = primary.

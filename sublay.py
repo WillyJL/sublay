@@ -201,6 +201,7 @@ class Transcriber(threading.Thread):
         super().__init__(daemon=True)
         s = cfg["stt"]
         self.lang = s["models"][s["model"]].get("language") or None
+        self.run_opts = s["models"][s["model"]].get("run", {})
         self.interval = s["partial_interval_ms"] / 1000
         self.drop = set(s.get("drop", []))
         ln = cfg["lines"]
@@ -266,6 +267,9 @@ class Transcriber(threading.Thread):
                         self.translator.partial(uid, text, lang)
                 continue
             kept = self.promoted.pop(uid, None) if self.keep_promoted else None
+            if kept and audio is not None and kept[2] * self.capture.frame > len(audio):
+                # A forced split moved the end of what was shown into the next line.
+                kept = None
             text, lang = self._run(audio) if audio is not None else ("", "")
             if kept and (not text or _chars(text) < _chars(kept[0]) * 0.8 - 2):
                 # Already on screen, and decoding the whole utterance at once lost part of it
@@ -312,7 +316,7 @@ class Transcriber(threading.Thread):
 
     def _run(self, audio):
         try:
-            r = self.session.run(audio, language=self.lang)
+            r = self.session.run(audio, language=self.lang, **self.run_opts)
         except tc.TranscribeError as e:
             log("stt failed:", e)
             return "", ""
@@ -462,13 +466,15 @@ class Translator(threading.Thread):
             body = {"prompt": prompt, "n_predict": 200, "stop": ["<|eot_id|>"], **sampling}
             pick = lambda d: d.get("content", "")
         else:
-            msgs = [{"role": "system", "content": self.m["system"]}]
-            for _, ja, en in self.history:
-                msgs += [{"role": "user", "content": ja}, {"role": "assistant", "content": en}]
-            msgs.append({"role": "user", "content": text})
+            fmt = self.m.get("prompt", "{text}")
+            msgs = [{"role": "system", "content": self.m["system"]}] if self.m.get("system") else []
+            for _, src, en in self.history:
+                msgs += [{"role": "user", "content": fmt.format(text=src)}, {"role": "assistant", "content": en}]
+            msgs.append({"role": "user", "content": fmt.format(text=text)})
             path = "/v1/chat/completions"
             # Some models append translator's notes after a blank line.
-            body = {"messages": msgs, "max_tokens": 200, "stop": ["\n\n"], **sampling}
+            body = {"messages": msgs, "max_tokens": 200, "stop": ["\n\n"], **sampling,
+                    **self.m.get("request", {})}
             pick = lambda d: (d.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
         body.update(stream=True, cache_prompt=True)
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
