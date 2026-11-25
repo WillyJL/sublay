@@ -127,14 +127,14 @@ width = 0.5
 bottom_margin = 80
 history = 3
 font = "Noto Sans CJK JP"
-source_size = 18
+source_size = 12
 translation_size = 24
 history_scale = 1.0
 # Pixels between a line and its translation, and between consecutive lines (and the draft slot).
-line_spacing = 6
-history_spacing = 18
+line_spacing = 5
+history_spacing = 15
 # Draft (unconfirmed) line font size relative to source_size.
-draft_scale = 0.7
+draft_scale = 0.8
 background = "rgba(0, 0, 0, 200)"
 source_color = "#ffffff"
 partial_color = "#b0b0b0"
