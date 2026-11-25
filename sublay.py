@@ -79,6 +79,9 @@ class Capture(threading.Thread):
         self.max_frames = int(v["max_segment_s"] * 1000 / ms)
         self.split_window = int(3000 / ms)
         self.preroll = collections.deque(maxlen=int(v["preroll_ms"] / ms))
+        self.gate = v.get("gate", True)
+        # Ungated: leading non-speech longer than this is split into its own line at onset.
+        self.lead_max = self.preroll.maxlen + int(1000 / ms)
         self.agc_max = v["agc_max_gain"]
         self.agc_decay = 0.5 ** (ms / 500)
         self.env = 1e-4
@@ -131,36 +134,43 @@ class Capture(threading.Thread):
                 with self.lock:
                     u = self.current
                     if u is None:
-                        if p >= self.th:
+                        if p >= self.th or not self.gate:
                             self.current = self._new(self.pos - 1 - len(self.preroll), [*self.preroll, a],
                                                      [0.0] * len(self.preroll) + [p])
                             self.preroll.clear()
-                            silence, speech = 0, 1
+                            silence, speech = 0, int(p >= self.th)
                         else:
                             self.preroll.append(a)
                         continue
                     u.frames.append(a)
                     u.probs.append(p)
-                    if p < self.neg_th:
+                    onset = not speech and p >= self.th
+                    if p < self.neg_th or not (speech or onset):
                         silence += 1
                     else:
                         silence, speech = 0, speech + 1
                     done = discard = None
                     forced = False
-                    if silence >= self.silence_frames:
-                        self.current = None
+                    if onset and len(u.frames) > self.lead_max:
+                        cut = len(u.frames) - 1 - self.preroll.maxlen
+                        self.current = self._new(u.start + cut, u.frames[cut:], u.probs[cut:])
+                        done = (u, cut)
+                    elif speech and silence >= self.silence_frames:
                         keep = len(u.frames) - silence + min(silence, 6)
-                        if speech >= self.min_frames:
+                        self.current = None if self.gate else self._new(u.start + keep, u.frames[keep:],
+                                                                         u.probs[keep:])
+                        if speech >= self.min_frames or not self.gate:
                             done = (u, keep)
                         else:
                             discard = u.uid
+                        speech = 0
                     elif len(u.frames) >= self.max_frames:
                         tail = u.probs[-self.split_window:]
                         cut = len(u.frames) - len(tail) + int(np.argmin(tail)) + 1
                         self.current = self._new(u.start + cut, u.frames[cut:], u.probs[cut:])
                         done = (u, cut)
                         forced = True
-                        speech = len(self.current.frames)
+                        speech = len(self.current.frames) if speech else 0
                 if done:
                     u, n = done
                     self.on_final(u.uid, u.audio(n), u.start, u.start + n, forced)

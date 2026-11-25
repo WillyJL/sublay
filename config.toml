@@ -16,6 +16,10 @@ preroll_ms = 500
 min_speech_ms = 150
 # Force-split long lines at the quietest point in the last few seconds.
 max_segment_s = 12
+# false: every bit of audio goes to the STT, the VAD only decides where lines split, and
+# whatever the STT hears (even speech the VAD missed) is shown; silence just transcribes to
+# nothing. Costs constant STT work, and Whisper tends to hallucinate on music/silence.
+gate = true
 # Max boost applied to quiet audio before VAD (STT always gets the raw audio). 1 = off.
 agc_max_gain = 80
 
