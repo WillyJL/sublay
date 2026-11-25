@@ -351,6 +351,8 @@ class Translator(threading.Thread):
         self.do_partial = t["partial"]
         self.skip = set(t["skip_languages"])
         self.history = collections.deque(maxlen=t["context_lines"])
+        self.strip_quotes = self.m.get("strip_quotes", t["strip_quotes"])
+        self.strip_notes = self.m.get("strip_notes", t["strip_notes"])
         self.port = port
         self.bridge = bridge
         self.cv = threading.Condition()
@@ -412,6 +414,20 @@ class Translator(threading.Thread):
                 self.bridge.translation.emit(uid, out, True)
                 self.on_final_translation(uid, text, out)
 
+    QUOTES = {'"': '"', "“": "”", "'": "'", "‘": "’", "「": "」", "『": "』"}
+    NOTE = re.compile(r"\s*\*?[(（\[［][^()（）\[\]［］]*[)）\]］]\*?")
+
+    def _clean(self, out):
+        out = out.strip()
+        if self.strip_notes:
+            out = self.NOTE.sub("", out).strip()
+        if self.strip_quotes and len(out) > 1:
+            close = self.QUOTES.get(out[0])
+            # Only when the quotes wrap the whole line, not quoted words inside it.
+            if close and out.endswith(close) and (out[0] != "'" or out.count("'") == 2):
+                out = out[1:-1].strip()
+        return out
+
     def _translate(self, text, abort):
         """Returns None if aborted."""
         sampling = dict(self.m.get("sampling", {}))
@@ -447,7 +463,7 @@ class Translator(threading.Thread):
                 if not line.startswith(b"data: ") or line == b"data: [DONE]":
                     continue
                 out += pick(json.loads(line[6:]))
-            return out.strip()
+            return self._clean(out)
         finally:
             conn.close()
 

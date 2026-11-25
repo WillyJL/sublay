@@ -83,6 +83,10 @@ enabled = true
 partial = true
 # Previous finished lines (with their translations) sent as context.
 context_lines = 8
+# Remove quotes wrapping the whole translated line, and (...) / [...] notes some models add.
+# Can be overridden per model.
+strip_quotes = true
+strip_notes = true
 # Languages that are shown as-is without translation.
 skip_languages = ["en"]
 
@@ -106,7 +110,7 @@ sampling = { temperature = 0.1, top_k = 40, top_p = 0.95, min_p = 0.05, repeat_p
 file = "models/shisa-v2.1-unphi4-14b-Q4_K_M.gguf"
 url = "https://huggingface.co/XpressAI/shisa-v2.1-unphi4-14b-GGUF/resolve/main/shisa-v2.1-unphi4-14b-Q4_K_M.gguf"
 style = "chat"
-system = "You are an expert Japanese-to-English subtitle translator. Translate each line the user sends into natural, idiomatic English that matches the speaker's tone and register. Keep colloquialisms, slang and vulgarity as they are; never soften, censor, or comment. Output only the translated line: no notes, explanations, quotes, or alternatives."
+system = "You are an expert Japanese-to-English subtitle translator. Translate each line the user sends into natural, idiomatic English that matches the speaker's tone and register. Keep colloquialisms, slang and vulgarity as they are; never soften, censor, or comment. Output only the translated line itself: never wrap it in quotation marks, and never add notes, comments, or parentheses, even if the input looks garbled."
 sampling = { temperature = 0.2, top_p = 0.95, min_p = 0.05 }
 
 [translate.models.vntl]
