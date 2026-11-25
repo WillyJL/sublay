@@ -60,6 +60,9 @@ class Utterance:
     def audio(self, n=None):
         return np.concatenate(self.frames[:n])
 
+    def peak(self, n=None):
+        return max(self.probs[:n], default=0.0)
+
 
 class Capture(threading.Thread):
     """System audio -> Silero VAD -> utterances."""
@@ -80,6 +83,7 @@ class Capture(threading.Thread):
         self.split_window = int(3000 / ms)
         self.preroll = collections.deque(maxlen=int(v["preroll_ms"] / ms))
         self.gate = v.get("gate", True)
+        self.min_peak = v.get("min_peak", 0.0)
         # Ungated: leading non-speech longer than this is split into its own line at onset.
         self.lead_max = self.preroll.maxlen + int(1000 / ms)
         self.agc_max = v["agc_max_gain"]
@@ -173,7 +177,12 @@ class Capture(threading.Thread):
                         speech = len(self.current.frames) if speech else 0
                 if done:
                     u, n = done
-                    self.on_final(u.uid, u.audio(n), u.start, u.start + n, forced)
+                    peak = u.peak(n)
+                    dlog(f"line {u.uid} {n * self.frame / SR:.1f}s vad peak {peak:.2f}")
+                    if peak < self.min_peak:
+                        self.on_final(u.uid, None, 0, 0, False)
+                    else:
+                        self.on_final(u.uid, u.audio(n), u.start, u.start + n, forced)
                 elif discard is not None:
                     self.on_final(discard, None, 0, 0, False)
 
@@ -242,7 +251,7 @@ class Transcriber(threading.Thread):
                     continue
                 uid, n, u = snap
                 puid, pn, pt = last_partial
-                if n < self.min_partial_frames or (uid == puid and (n == pn or time.monotonic() - pt < self.interval)):
+                if n < self.min_partial_frames or u.peak(n) < self.capture.min_peak or (uid == puid and (n == pn or time.monotonic() - pt < self.interval)):
                     continue
                 last_partial = (uid, n, time.monotonic())
                 text, lang = self._run(u.audio(n))

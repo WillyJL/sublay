@@ -20,6 +20,10 @@ max_segment_s = 12
 # whatever the STT hears (even speech the VAD missed) is shown; silence just transcribes to
 # nothing. Costs constant STT work, and Whisper tends to hallucinate on music/silence.
 gate = true
+# Lines whose highest VAD speech probability stays below this are dropped unheard. Lets
+# gate = false still hear speech the VAD only half-noticed (quiet speech) while skipping pure
+# noise/silence that the STT would hallucinate on. `--debug` logs each line's peak. 0 = off.
+min_peak = 0.0
 # Max boost applied to quiet audio before VAD (STT always gets the raw audio). 1 = off.
 agc_max_gain = 80
 
