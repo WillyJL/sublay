@@ -23,8 +23,16 @@ ROOT = Path(__file__).resolve().parent
 SR = 16000
 
 
+DEBUG = False
+
+
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def dlog(*a):
+    if DEBUG:
+        log("DEBUG", *a)
 
 
 def pick_device(name):
@@ -164,6 +172,10 @@ class Capture(threading.Thread):
             self.proc.terminate()
 
 
+def _chars(text):
+    return len(re.sub(r"[\W_]+", "", text))
+
+
 class Transcriber(threading.Thread):
     def __init__(self, cfg, model, capture, bridge, translator):
         super().__init__(daemon=True)
@@ -179,7 +191,7 @@ class Transcriber(threading.Thread):
         self.sentence_end = tuple(ln["sentence_end"])
         self.short_chars = ln["short_line_chars"]
         self.keep_promoted = ln["keep_promoted"]
-        # uid -> (text, lang) of the last partial shown as a promoted (non-draft) line.
+        # uid -> (text, lang, frames) of the last partial shown as a promoted (non-draft) line.
         self.promoted = {}
         self.open_endings = tuple(ln["open_translation_endings"])
         self.fs = capture.frame / SR
@@ -194,7 +206,7 @@ class Transcriber(threading.Thread):
         self.min_partial_frames = int(0.5 * SR / capture.frame)
 
     def _short(self, text):
-        return len(re.sub(r"[\W_]+", "", text)) <= self.short_chars
+        return _chars(text) <= self.short_chars
 
     def _continues(self, start_s, dur_s, text):
         p = self.prev
@@ -227,17 +239,24 @@ class Transcriber(threading.Thread):
                 dur = n * self.fs
                 draft = dur < self.promote_after or self._continues(u.start * self.fs, dur, text)
                 if self.finals.empty() and text:
+                    dlog(f"partial {uid} {'draft' if draft else 'shown'} {dur:.1f}s: {text}")
                     self.bridge.source.emit(uid, text, lang, False, draft)
                     if not draft:
-                        self.promoted[uid] = (text, lang)
+                        self.promoted[uid] = (text, lang, n)
                         self.translator.partial(uid, text, lang)
                 continue
             kept = self.promoted.pop(uid, None) if self.keep_promoted else None
             text, lang = self._run(audio) if audio is not None else ("", "")
-            if not text and kept:
-                # Already promoted on screen: keep it rather than letting it vanish.
-                text, lang = kept
+            if kept and (not text or _chars(text) < _chars(kept[0]) * 0.8 - 2):
+                # Already on screen, and decoding the whole utterance at once lost part of it
+                # (typically a quiet start before louder speech): keep what was shown and only
+                # transcribe the audio that came after it.
+                rest = audio[kept[2] * self.capture.frame:] if audio is not None else ()
+                rtext = self._run(rest)[0] if len(rest) >= 0.3 * SR else ""
+                dlog(f"final {uid} lost shown text, was {kept[0]!r}, got {text!r}, rest {rtext!r}")
+                text, lang = kept[0] + rtext, kept[1]
             if not text:
+                dlog(f"drop {uid}")
                 self.bridge.drop.emit(uid)
                 continue
             if audio is None:
@@ -256,8 +275,12 @@ class Transcriber(threading.Thread):
                 self.bridge.drop.emit(uid)
                 uid, audio = p["uid"], joined
                 tail = lambda t: re.sub(r"[\W_]+", "", t)[-3:]
-                ok = jtext and (len(jtext) <= len(glued) + 2 or (
-                    tail(jtext) == tail(text) and len(jtext) - len(p["text"]) <= len(text) * 1.5 + 3))
+                # Shorter usually means an invented ending got fixed, but not if it shrank so much
+                # that one of the halves (often a quiet one) went missing.
+                ok = jtext and _chars(jtext) >= _chars(glued) * 0.8 - 2 and (
+                    len(jtext) <= len(glued) + 2
+                    or (tail(jtext) == tail(text) and len(jtext) - len(p["text"]) <= len(text) * 1.5 + 3))
+                dlog(f"join {uid}: joined {jtext!r} {'accepted' if ok else 'rejected, glued'} {glued!r}")
                 text = jtext if ok else glued
             # A forced split (max_segment_s) cuts mid-speech, and the STT tends to invent a
             # sentence end for it, so it's always joinable.
@@ -575,7 +598,10 @@ def main():
     ap.add_argument("--no-partial", action="store_true", help="don't translate in-progress lines")
     ap.add_argument("--file", help="play a media file through the pipeline instead of system audio")
     ap.add_argument("-v", "--verbose", action="store_true", help="show native logs")
+    ap.add_argument("--debug", action="store_true", help="log partials, drops and join decisions")
     args = ap.parse_args()
+    global DEBUG
+    DEBUG = args.debug
     if args.stt:
         cfg["stt"]["model"] = args.stt
     if args.translator:

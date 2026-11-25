@@ -31,6 +31,7 @@ uv sync --python /usr/bin/python3.12
 ./run.sh --stt whisper --translator vntl
 ./run.sh --file clip.mkv               # feed a media file instead of system audio
 ./run.sh --no-partial                  # only translate finished lines
+./run.sh --debug                       # log partials, drops and join decisions
 ```
 
 Everything else (models, VAD timing, overlay look/position) is in `config.toml`.
