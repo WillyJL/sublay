@@ -10,7 +10,6 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +17,8 @@ from pathlib import Path
 import numpy as np
 import transcribe_cpp as tc
 from PyQt6 import QtCore, QtGui, QtWidgets
+
+import config
 
 ROOT = Path(__file__).resolve().parent
 SR = 16000
@@ -625,8 +626,10 @@ class Overlay(QtWidgets.QWidget):
 
 
 def main():
-    cfg = tomllib.loads((ROOT / "config.toml").read_text())
-    ap = argparse.ArgumentParser()
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("-p", "--profile", help="merge profiles/PROFILE.toml over config.toml")
+    cfg = config.load(pre.parse_known_args()[0].profile)
+    ap = argparse.ArgumentParser(parents=[pre])
     ap.add_argument("--stt", help=f"one of {list(k for k in cfg['stt']['models'] if k != cfg['vad']['model'])}")
     ap.add_argument("--translator", help=f"one of {list(cfg['translate']['models'])}")
     ap.add_argument("--no-translate", action="store_true")

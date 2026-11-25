@@ -32,6 +32,9 @@ uv sync --python /usr/bin/python3.12
 ./run.sh --file clip.mkv               # feed a media file instead of system audio
 ./run.sh --no-partial                  # only translate finished lines
 ./run.sh --debug                       # log partials, drops and join decisions
+./run.sh -p ko                         # merge profiles/ko.toml over config.toml
 ```
 
-Everything else (models, VAD timing, overlay look/position) is in `config.toml`.
+Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in
+`profiles/` override just the parts that differ, see `profiles/example.toml`;
+`./fetch_models.py -p NAME` fetches a profile's models.

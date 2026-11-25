@@ -4,17 +4,21 @@
   ./fetch_models.py            the selected stt/translate models + VAD
   ./fetch_models.py all        every model in the config
   ./fetch_models.py KEY...     specific model keys (e.g. whisper shisa)
+  -p PROFILE                   apply profiles/PROFILE.toml first
 """
 import subprocess
 import sys
-import tomllib
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-cfg = tomllib.loads((ROOT / "config.toml").read_text())
+import config
+from config import ROOT
+
+args = sys.argv[1:]
+profile = None
+if args[:1] in (["-p"], ["--profile"]) and len(args) > 1:
+    profile, args = args[1], args[2:]
+cfg = config.load(profile)
 
 models = {**cfg["stt"]["models"], **cfg["translate"]["models"]}
-args = sys.argv[1:]
 if not args:
     keys = [cfg["vad"]["model"], cfg["stt"]["model"], cfg["translate"]["model"]]
 elif args == ["all"]:

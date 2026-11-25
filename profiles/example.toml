@@ -1,0 +1,27 @@
+# ./run.sh -p example
+# Merged over config.toml: only set what differs. Tables merge key by key, so overriding one
+# field of a model or of `sampling` keeps the rest; lists and plain values replace outright.
+# New [stt.models.*] / [translate.models.*] entries can be added here too.
+
+[stt]
+model = "whisper"
+partial_interval_ms = 1500
+
+[stt.models.whisper]
+language = "ko"
+
+[vad]
+threshold = 0.35
+
+[lines]
+# The default regex is tuned for Japanese laughter.
+drop_regex = ""
+short_line_chars = 3
+
+[translate]
+model = "shisa"
+context_lines = 12
+
+[translate.models.shisa]
+system = "You are an expert Korean-to-English subtitle translator. Output only the translated line."
+sampling = { temperature = 0.3 }
