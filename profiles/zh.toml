@@ -13,3 +13,6 @@ short_line_chars = 3
 [translate]
 # `--translator qwen` is close behind.
 model = "gemma"
+
+[overlay]
+font = "Noto Sans CJK SC"

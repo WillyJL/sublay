@@ -28,11 +28,11 @@ uv sync --python /usr/bin/python3.12
 
 ```sh
 ./run.sh                               # Ctrl+C to quit
-./run.sh --stt whisper --translator vntl
+./run.sh -p ja --translator vntl
 ./run.sh --file clip.mkv               # feed a media file instead of system audio
 ./run.sh --no-partial                  # only translate finished lines
 ./run.sh --debug                       # log partials, drops and join decisions
-./run.sh -p ru                         # merge profiles/ru.toml over config.toml (ru, zh)
+./run.sh -p ja                         # merge profiles/ja.toml over config.toml (ja, ru, zh)
 ```
 
 Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in

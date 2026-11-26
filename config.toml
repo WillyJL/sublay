@@ -28,25 +28,20 @@ min_peak = 0.0
 agc_max_gain = 80
 
 [stt]
-model = "cohere"
+# Auto-detects 30 languages.
+model = "qwen3asr"
 backend = "vulkan"
 device = "Vulkan0"
 # How often the in-progress line is re-transcribed. Doesn't affect the final pass.
 partial_interval_ms = 1000
-# Exact-match outputs to discard (whisper hallucinates these on music/silence).
-drop = [
-    "ご視聴ありがとうございました",
-    "ご視聴ありがとうございました。",
-    "チャンネル登録よろしくお願いします",
-    "三井不動産",
-    "三井不動産は?",
-]
+# Exact-match outputs to discard (hallucinations on music/silence).
+drop = []
 
 [stt.models.cohere]
-# Best measured on conversational Japanese. No auto-detect: language is fixed.
+# 14 languages, best measured on conversational Japanese. No auto-detect: language is fixed.
 file = "models/cohere-transcribe-03-2026-Q8_0.gguf"
 url = "https://huggingface.co/handy-computer/cohere-transcribe-03-2026-gguf/resolve/main/cohere-transcribe-03-2026-Q8_0.gguf"
-language = "ja"
+language = "en"
 
 [stt.models.whisper]
 # Auto-detects ~100 languages.
@@ -96,11 +91,12 @@ open_translation_endings = ["...", "…", "—", "-", ","]
 # Once a draft has been promoted to a full line it stays: an empty or dropped final keeps
 # its last in-progress text, and it's never joined into the line above.
 keep_promoted = true
-# Lines that fully match this are dropped: laughter (ふふっ, アハハハ。), "(笑)", "www". "" = off.
-drop_regex = '[\s。、．.,…・ー〜~！!？?♪♡()（）「」笑草wWｗ]*|[\s。、．.,…・ー〜~！!？?♪♡()（）「」]*(?:[はハひヒふフへヘほホ][っッー〜~]*){2,}[\s。、．.,…・ー〜~！!？?♪♡()（）「」っッ]*|[あアえエうウ][っッー]*(?:[はハひヒふフへヘほホ]{2}|[はハひヒふフへヘほホ][っッ])[\s。、．.,…・ー〜~！!？?♪♡()（）「」はハひヒふフへヘほホっッ]*'
+# Lines that fully match this are dropped (laughter, fillers); profiles set per-language ones.
+# The default only drops punctuation-only output. "" = off.
+drop_regex = '[\s。、．.,…・!！?？♪♡()（）「」*~〜\-–—]*'
 
 [translate]
-model = "shisa"
+model = "gemma"
 enabled = true
 # Translate the in-progress line too. Finals always preempt partials.
 partial = true
@@ -120,29 +116,6 @@ ctx = 4096
 gpu_layers = 99
 extra_args = ["--flash-attn", "on"]
 
-[translate.models.sugoi]
-# Qwen2.5-14B tuned for JA->EN game/VN text.
-file = "models/Sugoi-14B-Ultra-Q4_K_M.gguf"
-url = "https://huggingface.co/sugoitoolkit/Sugoi-14B-Ultra-GGUF/resolve/main/Sugoi-14B-Ultra-Q4_K_M.gguf"
-style = "chat"
-system = "You are a professional localizer whose primary goal is to translate Japanese to English. You should use colloquial, slang or vulgar vocabulary if it makes the translation more accurate. Always respond in English."
-sampling = { temperature = 0.1, top_k = 40, top_p = 0.95, min_p = 0.05, repeat_penalty = 1.1 }
-
-[translate.models.shisa]
-# Shisa V2.1 (Phi-4 14B), bilingual JA/EN general model; strong on JP-TL-Bench.
-file = "models/shisa-v2.1-unphi4-14b-Q4_K_M.gguf"
-url = "https://huggingface.co/XpressAI/shisa-v2.1-unphi4-14b-GGUF/resolve/main/shisa-v2.1-unphi4-14b-Q4_K_M.gguf"
-style = "chat"
-system = "You are an expert Japanese-to-English subtitle translator. Translate each line the user sends into natural, idiomatic English that matches the speaker's tone and register. Keep colloquialisms, slang and vulgarity as they are; never soften, censor, or comment. Output only the translated line itself: never wrap it in quotation marks, and never add notes, comments, or parentheses, even if the input looks garbled."
-sampling = { temperature = 0.2, top_p = 0.95, min_p = 0.05 }
-
-[translate.models.vntl]
-# LLaMA-3 8B tuned on visual novel lines; literal but faithful. Uses its own raw prompt format.
-file = "models/vntl-llama3-8b-v2-hf-q8_0.gguf"
-url = "https://huggingface.co/lmg-anon/vntl-llama3-8b-v2-gguf/resolve/main/vntl-llama3-8b-v2-hf-q8_0.gguf"
-style = "vntl"
-sampling = { temperature = 0.0 }
-
 [translate.models.hymt]
 # Tencent Hy-MT3 7B: dedicated translation model, 102 languages. No system prompt; the
 # instruction goes into every user turn via `prompt`.
@@ -153,7 +126,7 @@ prompt = "Translate the following text into English. Note that you should only o
 sampling = { temperature = 0.3, top_p = 0.6, top_k = 20, repeat_penalty = 1.05 }
 
 [translate.models.gemma]
-# Gemma 4 12B, uncensored. General model, strong at Russian.
+# Gemma 4 12B, uncensored. General multilingual model.
 file = "models/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf"
 url = "https://huggingface.co/HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced/resolve/main/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf"
 style = "chat"
@@ -181,7 +154,8 @@ align = "left"
 width = 0.5
 bottom_margin = 80
 history = 3
-font = "Noto Sans CJK JP"
+# CJK fonts come in per-language variants (JP/SC/TC/KR) that draw shared characters differently.
+font = "Noto Sans"
 source_size = 12
 translation_size = 24
 history_scale = 1.0
