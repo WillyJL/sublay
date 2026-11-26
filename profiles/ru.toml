@@ -1,4 +1,4 @@
-# ./sublay.py -p ru
+#!/usr/bin/env -S sh -c 'exec "$(dirname "$0")/../sublay.py" -p "$(basename "$0" .toml)" "$@"'
 
 [vad]
 # GigaAM transcribes silence and noise to nothing, so feeding it everything is free.

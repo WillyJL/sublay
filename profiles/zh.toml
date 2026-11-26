@@ -1,4 +1,4 @@
-# ./sublay.py -p zh
+#!/usr/bin/env -S sh -c 'exec "$(dirname "$0")/../sublay.py" -p "$(basename "$0" .toml)" "$@"'
 
 [stt]
 # Auto-detects, so English stays English. `--stt funasr` for heavy accents/dialects.

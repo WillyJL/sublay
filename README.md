@@ -33,6 +33,7 @@ uv sync --python /usr/bin/python3.12
 ./sublay.py --no-partial               # only translate finished lines
 ./sublay.py --debug                    # log partials, drops and join decisions
 ./sublay.py -p ja                      # merge profiles/ja.toml over config.toml (ja, ru, zh)
+./profiles/ja.toml --file clip.mkv     # same as ./sublay.py -p ja --file clip.mkv
 ```
 
 Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in
