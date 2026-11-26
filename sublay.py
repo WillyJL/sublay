@@ -2,6 +2,7 @@
 import argparse
 import collections
 import http.client
+import itertools
 import json
 import os
 import queue
@@ -50,8 +51,8 @@ def pick_device(name):
 
 
 class Bridge(QtCore.QObject):
-    # uid, text, language, final, draft
-    source = QtCore.pyqtSignal(int, str, str, bool, bool)
+    # side (-1 mixed, 0 left, 1 right), uid, text, language, final, draft
+    source = QtCore.pyqtSignal(int, int, str, str, bool, bool)
     # uid, text, final
     translation = QtCore.pyqtSignal(int, str, bool)
     drop = QtCore.pyqtSignal(int)
@@ -72,12 +73,14 @@ class Utterance:
 
 
 class Capture(threading.Thread):
-    """System audio -> Silero VAD -> utterances."""
+    """System audio -> Silero VAD -> utterances. channel: -1 mixes to mono, 0/1 take left/right."""
 
-    def __init__(self, cfg, vad_model, on_final):
+    def __init__(self, cfg, vad_model, uids, channel=-1):
         super().__init__(daemon=True)
         self.cfg = cfg
-        self.on_final = on_final
+        self.on_final = None
+        self.uids = uids
+        self.channel = channel
         self.vad = vad_model.vad_session()
         self.frame = vad_model.vad_info.frame_samples
         ms = self.frame * 1000 / SR
@@ -98,7 +101,6 @@ class Capture(threading.Thread):
         self.env = 1e-4
         self.lock = threading.Lock()
         self.current = None
-        self.next_uid = 0
         self.pos = 0
         self.proc = None
 
@@ -108,19 +110,18 @@ class Capture(threading.Thread):
             return (u.uid, len(u.frames), u) if u else None
 
     def _new(self, start, frames=(), probs=()):
-        u = Utterance(self.next_uid, start, list(frames), list(probs))
-        self.next_uid += 1
-        return u
+        return Utterance(next(self.uids), start, list(frames), list(probs))
 
     def run(self):
+        channels = 1 if self.channel < 0 else 2
         if self.cfg["audio"].get("file"):
             cmd = ["ffmpeg", "-loglevel", "error", "-re", "-i", self.cfg["audio"]["file"],
-                   "-f", "f32le", "-ar", str(SR), "-ac", "1", "-"]
+                   "-f", "f32le", "-ar", str(SR), "-ac", str(channels), "-"]
         else:
             cmd = ["parec", f"--device={self.cfg['audio']['source']}", "--format=float32le",
-                   f"--rate={SR}", "--channels=1", "--latency-msec=30", "--raw"]
+                   f"--rate={SR}", f"--channels={channels}", "--latency-msec=30", "--raw"]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
-        nbytes = self.frame * 4
+        nbytes = self.frame * 4 * channels
         pending_p = collections.deque()
         pending_a = collections.deque()
         silence = speech = 0
@@ -133,7 +134,8 @@ class Capture(threading.Thread):
                 if u:
                     self.on_final(u.uid, u.audio(), u.start, u.start + len(u.frames), False)
                 return
-            a = np.frombuffer(buf, np.float32).copy()
+            a = np.frombuffer(buf, np.float32)
+            a = a.copy() if self.channel < 0 else a[self.channel::2].copy()
             pending_a.append(a)
             # Silero stops hearing quiet speech after loud audio; normalize what it sees.
             self.env = max(float(np.abs(a).max()), self.env * self.agc_decay, 1e-4)
@@ -203,8 +205,10 @@ def _chars(text):
 
 
 class Transcriber(threading.Thread):
-    def __init__(self, cfg, model, capture, bridge, translator):
+    def __init__(self, cfg, session, stt_lock, capture, bridge, translator):
         super().__init__(daemon=True)
+        self.side = capture.channel
+        self.tag = "" if self.side < 0 else "LR"[self.side] + " "
         s = cfg["stt"]
         self.lang = s["models"][s["model"]].get("language") or None
         self.run_opts = s["models"][s["model"]].get("run", {})
@@ -225,7 +229,8 @@ class Transcriber(threading.Thread):
         # Last shown line: uid, audio, text, end (s), open (its translation trails off).
         # Candidate for joining with the next.
         self.prev = None
-        self.session = model.session()
+        self.session = session
+        self.stt_lock = stt_lock
         self.capture = capture
         self.bridge = bridge
         self.translator = translator
@@ -266,8 +271,8 @@ class Transcriber(threading.Thread):
                 dur = n * self.fs
                 draft = dur < self.promote_after or self._continues(u.start * self.fs, dur, text)
                 if self.finals.empty() and text:
-                    dlog(f"partial {uid} {'draft' if draft else 'shown'} {dur:.1f}s: {text}")
-                    self.bridge.source.emit(uid, text, lang, False, draft)
+                    dlog(f"{self.tag}partial {uid} {'draft' if draft else 'shown'} {dur:.1f}s: {text}")
+                    self.bridge.source.emit(self.side, uid, text, lang, False, draft)
                     if not draft:
                         self.promoted[uid] = (text, lang, n)
                         self.translator.partial(uid, text, lang)
@@ -290,7 +295,7 @@ class Transcriber(threading.Thread):
                 self.bridge.drop.emit(uid)
                 continue
             if audio is None:
-                self.bridge.source.emit(uid, text, lang, True, False)
+                self.bridge.source.emit(self.side, uid, text, lang, True, False)
                 self.translator.final(uid, text, lang)
                 continue
             start_s, end_s = start * self.fs, end * self.fs
@@ -316,13 +321,14 @@ class Transcriber(threading.Thread):
             # sentence end for it, so it's always joinable.
             self.prev = {"uid": uid, "audio": audio, "text": text, "end": end_s, "open": False,
                          "forced": forced}
-            log(f"[{lang}] {text}")
-            self.bridge.source.emit(uid, text, lang, True, False)
+            log(f"{self.tag}[{lang}] {text}")
+            self.bridge.source.emit(self.side, uid, text, lang, True, False)
             self.translator.final(uid, text, lang)
 
     def _run(self, audio):
         try:
-            r = self.session.run(audio, language=self.lang, **self.run_opts)
+            with self.stt_lock:
+                r = self.session.run(audio, language=self.lang, **self.run_opts)
         except tc.TranscribeError as e:
             log("stt failed:", e)
             return "", ""
@@ -523,10 +529,12 @@ class Overlay(QtWidgets.QWidget):
         screen = screens[o["screen"]] if 0 <= o["screen"] < len(screens) else QtGui.QGuiApplication.primaryScreen()
         self.screen_geo = screen.geometry()
         self.setFixedWidth(int(self.screen_geo.width() * o["width"]))
-        lay = QtWidgets.QVBoxLayout(self)
+        self.lay = lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        align = QtCore.Qt.AlignmentFlag.AlignLeft if o["align"] == "left" else QtCore.Qt.AlignmentFlag.AlignHCenter
+        A = QtCore.Qt.AlignmentFlag
+        self.aligns = {-1: A.AlignLeft if o["align"] == "left" else A.AlignHCenter, 0: A.AlignLeft, 1: A.AlignRight}
+        align = self.aligns[-1]
         self.rows = []
         for i in range(o["history"] + 1):
             scale = 1.0 if i == o["history"] else o["history_scale"]
@@ -565,6 +573,12 @@ class Overlay(QtWidgets.QWidget):
             self.status_timer.start(int(secs * 1000))
         self.render()
 
+    def _align(self, lbl, side):
+        """Split channels: left speaker's lines hug the left edge, right speaker's the right."""
+        a = self.aligns[side]
+        lbl.setAlignment(a | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        self.lay.setAlignment(lbl, a)
+
     def _style(self, lbl, text, color, sticky=None, reserve=False):
         """sticky: dict remembering this label's widest width for the current line,
         so boxes only grow while a line is being revised. reserve: keep the row's
@@ -589,6 +603,8 @@ class Overlay(QtWidgets.QWidget):
         visible = [v for v in shown if not v["draft"]][-len(self.rows):]
         visible = [None] * (len(self.rows) - len(visible)) + visible
         for (src, tr, scale), v in zip(self.rows, visible):
+            self._align(src, v["side"] if v else -1)
+            self._align(tr, v["side"] if v else -1)
             if v is None:
                 self._style(src, "", "")
                 self._style(tr, "", "")
@@ -601,6 +617,7 @@ class Overlay(QtWidgets.QWidget):
             self._style(self.rows[-1][1], self.status_text, self.o["translation_color"])
         # Single line, always reserved, eliding from the left so the newest words stay visible.
         text = draft["src"] if draft else ""
+        self._align(self.draft, draft["side"] if draft else -1)
         fm = self.draft.fontMetrics()
         text = fm.elidedText(text, QtCore.Qt.TextElideMode.ElideLeft, self.width() - 28)
         self.draft.setText(text)
@@ -617,17 +634,17 @@ class Overlay(QtWidgets.QWidget):
             if self.o["hide_after"]:
                 self.hide_timer.start(int(self.o["hide_after"] * 1000))
 
-    def line(self, uid):
+    def line(self, uid, side=-1):
         if uid not in self.lines:
-            self.lines[uid] = {"src": "", "final": False, "draft": True, "tr": "", "tr_final": False,
+            self.lines[uid] = {"side": side, "src": "", "final": False, "draft": True, "tr": "", "tr_final": False,
                                "widths": {}}
             while len(self.lines) > 20:
                 self.lines.popitem(last=False)
         return self.lines[uid]
 
-    def on_source(self, uid, text, lang, final, draft):
+    def on_source(self, side, uid, text, lang, final, draft):
         self.status_text = ""
-        v = self.line(uid)
+        v = self.line(uid, side)
         if v["final"] and not final:
             return
         if final and v["final"] and text != v["src"]:
@@ -659,6 +676,7 @@ def main():
     ap.add_argument("--no-translate", action="store_true")
     ap.add_argument("--no-partial", action="store_true", help="don't translate in-progress lines")
     ap.add_argument("--file", help="play a media file through the pipeline instead of system audio")
+    ap.add_argument("--split", action="store_true", help="transcribe left and right channels separately")
     ap.add_argument("-v", "--verbose", action="store_true", help="show native logs")
     ap.add_argument("--debug", action="store_true", help="log partials, drops and join decisions")
     args = ap.parse_args()
@@ -674,6 +692,8 @@ def main():
         cfg["audio"]["file"] = args.file
     if args.no_partial:
         cfg["translate"]["partial"] = False
+    if args.split:
+        cfg["audio"]["split_channels"] = True
 
     if not args.verbose:
         tc.set_log_callback(lambda level, msg: level == 3 and log("transcribe:", msg.strip()))
@@ -692,7 +712,8 @@ def main():
     stt_model = tc.Model(ROOT / models[stt["model"]]["file"], backend=stt["backend"],
                          device=pick_device(stt["device"]))
 
-    server = capture = None
+    server = None
+    captures = []
     try:
         if cfg["translate"]["enabled"]:
             tm = cfg["translate"]["models"][cfg["translate"]["model"]]
@@ -703,11 +724,19 @@ def main():
         else:
             translator = NoTranslator()
 
-        capture = Capture(cfg, vad_model, lambda *final: transcriber.finals.put(final))
-        transcriber = Transcriber(cfg, stt_model, capture, bridge, translator)
-        translator.on_final_translation = transcriber.translated
-        transcriber.start()
-        capture.start()
+        session, stt_lock, uids = stt_model.session(), threading.Lock(), itertools.count()
+        transcribers = []
+        for channel in (0, 1) if cfg["audio"].get("split_channels") else (-1,):
+            capture = Capture(cfg, vad_model, uids, channel)
+            transcriber = Transcriber(cfg, session, stt_lock, capture, bridge, translator)
+            capture.on_final = lambda *final, q=transcriber.finals: q.put(final)
+            captures.append(capture)
+            transcribers.append(transcriber)
+        translator.on_final_translation = lambda *a: [t.translated(*a) for t in transcribers]
+        for t in transcribers:
+            t.start()
+        for c in captures:
+            c.start()
         log("listening; Ctrl+C to quit")
         if cfg["overlay"]["ready_secs"]:
             via = f" → {cfg['translate']['model']}" if cfg["translate"]["enabled"] else ""
@@ -720,8 +749,8 @@ def main():
         tick.start()
         app.exec()
     finally:
-        if capture:
-            capture.stop()
+        for c in captures:
+            c.stop()
         if server:
             server.stop()
 

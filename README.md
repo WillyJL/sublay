@@ -30,6 +30,7 @@ uv sync --python /usr/bin/python3.12
 ./sublay.py                            # Ctrl+C to quit
 ./sublay.py -p ja --translator vntl
 ./sublay.py --file clip.mkv            # feed a media file instead of system audio
+./sublay.py --split                    # left and right channels as separate speakers
 ./sublay.py --no-partial               # only translate finished lines
 ./sublay.py --debug                    # log partials, drops and join decisions
 ./sublay.py -p ja                      # merge profiles/ja.toml over config.toml (ja, ru, zh)
