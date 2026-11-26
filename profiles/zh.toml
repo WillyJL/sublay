@@ -1,5 +1,8 @@
 #!/usr/bin/env -S sh -c 'exec "$(dirname "$0")/../sublay.py" -p "$(basename "$0" .toml)" "$@"'
 
+[vad]
+gate = true
+
 [stt]
 # Auto-detects, so English stays English. `--stt funasr` for heavy accents/dialects.
 model = "qwen3asr"
