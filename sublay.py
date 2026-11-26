@@ -1,8 +1,9 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S sh -c 'exec "$(dirname "$0")/.venv/bin/python" "$0" "$@"'
 import argparse
 import collections
 import http.client
 import json
+import os
 import queue
 import re
 import signal
@@ -14,13 +15,18 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent
+os.environ.setdefault("TRANSCRIBE_LIBRARY", str(ROOT / "vendor/transcribe.cpp/build/src/libtranscribe.so"))
+os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
+# Keep game-only Vulkan layers out of the inference processes.
+os.environ.update(DISABLE_MANGOHUD="1", DISABLE_LSFGVK="1", DISABLE_LOW_LATENCY_LAYER="1")
+
 import numpy as np
 import transcribe_cpp as tc
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 import config
 
-ROOT = Path(__file__).resolve().parent
 SR = 16000
 
 

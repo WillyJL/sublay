@@ -1,4 +1,4 @@
-# ./run.sh -p ru
+# ./sublay.py -p ru
 
 [vad]
 # GigaAM transcribes silence and noise to nothing, so feeding it everything is free.
