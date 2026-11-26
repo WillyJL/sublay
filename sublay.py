@@ -554,6 +554,15 @@ class Overlay(QtWidgets.QWidget):
         lay.addWidget(self.draft, alignment=align)
         self.lines = collections.OrderedDict()
         self.hide_timer = QtCore.QTimer(self, singleShot=True, timeout=self.hide)
+        self.status_text = ""
+        self.status_timer = QtCore.QTimer(self, singleShot=True, timeout=lambda: self.status(""))
+        self.render()
+
+    def status(self, text, secs=0):
+        """Show text in the newest translation row until secs pass or the first line arrives."""
+        self.status_text = text
+        if secs:
+            self.status_timer.start(int(secs * 1000))
         self.render()
 
     def _style(self, lbl, text, color, sticky=None, reserve=False):
@@ -588,6 +597,8 @@ class Overlay(QtWidgets.QWidget):
             self._style(src, v["src"], self.o["source_color"] if v["final"] else self.o["partial_color"], sticky)
             self._style(tr, v["tr"], self.o["translation_color"] if v["tr_final"] else self.o["partial_color"],
                         sticky, reserve=self.translating)
+        if self.status_text:
+            self._style(self.rows[-1][1], self.status_text, self.o["translation_color"])
         # Single line, always reserved, eliding from the left so the newest words stay visible.
         text = draft["src"] if draft else ""
         fm = self.draft.fontMetrics()
@@ -601,7 +612,7 @@ class Overlay(QtWidgets.QWidget):
         g = self.screen_geo
         self.move(g.x() + (g.width() - self.width()) // 2,
                   g.y() + g.height() - self.o["bottom_margin"] - self.height())
-        if any(visible) or draft:
+        if any(visible) or draft or self.status_text:
             self.show()
             if self.o["hide_after"]:
                 self.hide_timer.start(int(self.o["hide_after"] * 1000))
@@ -615,6 +626,7 @@ class Overlay(QtWidgets.QWidget):
         return self.lines[uid]
 
     def on_source(self, uid, text, lang, final, draft):
+        self.status_text = ""
         v = self.line(uid)
         if v["final"] and not final:
             return
@@ -697,6 +709,9 @@ def main():
         transcriber.start()
         capture.start()
         log("listening; Ctrl+C to quit")
+        if cfg["overlay"]["ready_secs"]:
+            via = f" → {cfg['translate']['model']}" if cfg["translate"]["enabled"] else ""
+            overlay.status(f"sublay listening ({stt['model']}{via})", cfg["overlay"]["ready_secs"])
 
         signal.signal(signal.SIGINT, lambda *a: app.quit())
         signal.signal(signal.SIGTERM, lambda *a: app.quit())

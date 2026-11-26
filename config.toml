@@ -170,3 +170,5 @@ partial_color = "#b0b0b0"
 translation_color = "#ffe9a8"
 # Seconds after the last line before the overlay fades out. 0 = never.
 hide_after = 10
+# Seconds to show a "listening" line in the translation row once everything has loaded. 0 = off.
+ready_secs = 3
