@@ -24,7 +24,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 os.environ.update(DISABLE_MANGOHUD="1", DISABLE_LSFGVK="1", DISABLE_LOW_LATENCY_LAYER="1")
 
 import numpy as np
-import transcribe_cpp as tc
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 import config
@@ -714,7 +713,21 @@ def main():
     if args.split:
         cfg["audio"]["split_channels"] = True
 
-    if not args.verbose:
+    global tc
+    if args.verbose:
+        import transcribe_cpp as tc
+    else:
+        # Importing sets up the ggml backends, whose device listing goes straight to stderr
+        # before a log callback can be installed.
+        saved = os.dup(2)
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, 2)
+        try:
+            import transcribe_cpp as tc
+        finally:
+            os.dup2(saved, 2)
+            os.close(saved)
+            os.close(devnull)
         tc.set_log_callback(lambda level, msg: level == 3 and log("transcribe:", msg.strip()))
 
     app = QtWidgets.QApplication(sys.argv)
