@@ -1,6 +1,7 @@
 #!/usr/bin/env -S sh -c 'exec "$(dirname "$0")/.venv/bin/python" "$0" "$@"'
 import argparse
 import collections
+import fcntl
 import http.client
 import itertools
 import json
@@ -666,6 +667,23 @@ class Overlay(QtWidgets.QWidget):
         self.render()
 
 
+def single_instance():
+    """Exit if another instance holds the lock. The kernel drops it when the process dies,
+    so a crash never leaves a stale lock behind."""
+    run_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/sublay-{os.getuid()}"
+    os.makedirs(run_dir, mode=0o700, exist_ok=True)
+    f = open(os.path.join(run_dir, "sublay.lock"), "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.seek(0)
+        sys.exit(f"sublay is already running (pid {f.read().strip() or '?'})")
+    f.truncate(0)
+    f.write(str(os.getpid()))
+    f.flush()
+    return f
+
+
 def main():
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("-p", "--profile", help="merge profiles/PROFILE.toml over config.toml")
@@ -680,6 +698,7 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true", help="show native logs")
     ap.add_argument("--debug", action="store_true", help="log partials, drops and join decisions")
     args = ap.parse_args()
+    lock = single_instance()  # held until exit
     global DEBUG
     DEBUG = args.debug
     if args.stt:
