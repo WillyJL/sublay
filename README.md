@@ -44,9 +44,9 @@ These run as fast as the GPU allows, with no overlay. After transcribing, every 
 retranslated knowing the lines that follow it.
 
 ```sh
-./sublay.py --subs clip.mkv                    # clip.ass with the translation
+./sublay.py --subs clip.mkv                    # clip.eng.ass with the translation
 ./sublay.py --subs clip.mkv -o out.srt         # SRT instead
-./sublay.py --subs clip.mkv --track all        # clip.translation.ass, clip.combined.ass, clip.source.ass
+./sublay.py --subs clip.mkv --track all        # clip.eng.ass, clip.combined.ass, clip.jpn.ass
 ./sublay.py --embed clip.mkv --track all       # clip.subbed.mkv with all three tracks added
 ./sublay.py --burn clip.mp4 --track combined   # clip.burned.mp4, source above its translation
 ```

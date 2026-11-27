@@ -16,15 +16,15 @@ from .core import _wide, log
 
 TRACKS = ("translation", "combined", "source")
 
-# ISO 639-1 as the STT reports it -> (ISO 639-2/B for track metadata, name for track titles).
+# ISO 639-1 as the STT reports it -> (ISO 639-2/T for file names and track metadata, name for titles).
 LANGS = {
-    "ar": ("ara", "Arabic"), "cs": ("cze", "Czech"), "da": ("dan", "Danish"), "de": ("ger", "German"),
-    "el": ("gre", "Greek"), "en": ("eng", "English"), "es": ("spa", "Spanish"), "fi": ("fin", "Finnish"),
-    "fr": ("fre", "French"), "he": ("heb", "Hebrew"), "hi": ("hin", "Hindi"), "hu": ("hun", "Hungarian"),
+    "ar": ("ara", "Arabic"), "cs": ("ces", "Czech"), "da": ("dan", "Danish"), "de": ("deu", "German"),
+    "el": ("ell", "Greek"), "en": ("eng", "English"), "es": ("spa", "Spanish"), "fi": ("fin", "Finnish"),
+    "fr": ("fra", "French"), "he": ("heb", "Hebrew"), "hi": ("hin", "Hindi"), "hu": ("hun", "Hungarian"),
     "id": ("ind", "Indonesian"), "it": ("ita", "Italian"), "ja": ("jpn", "Japanese"), "ko": ("kor", "Korean"),
-    "nl": ("dut", "Dutch"), "no": ("nor", "Norwegian"), "pl": ("pol", "Polish"), "pt": ("por", "Portuguese"),
-    "ro": ("rum", "Romanian"), "ru": ("rus", "Russian"), "sv": ("swe", "Swedish"), "th": ("tha", "Thai"),
-    "tr": ("tur", "Turkish"), "uk": ("ukr", "Ukrainian"), "vi": ("vie", "Vietnamese"), "zh": ("chi", "Chinese"),
+    "nl": ("nld", "Dutch"), "no": ("nor", "Norwegian"), "pl": ("pol", "Polish"), "pt": ("por", "Portuguese"),
+    "ro": ("ron", "Romanian"), "ru": ("rus", "Russian"), "sv": ("swe", "Swedish"), "th": ("tha", "Thai"),
+    "tr": ("tur", "Turkish"), "uk": ("ukr", "Ukrainian"), "vi": ("vie", "Vietnamese"), "zh": ("zho", "Chinese"),
 }
 
 MATROSKA = {".mkv", ".mka", ".mks", ".mk3d"}
@@ -541,7 +541,6 @@ def run(cfg, mode, media, output, track):
         tracks = TRACKS if track == "all" else (track,)
         if not translating:
             tracks = ("source",)
-        files = {t: out.with_suffix(f".{t}{out.suffix}") if track == "all" else out for t in tracks}
     elif mode == "embed":
         out = Path(output) if output else media.with_name(f"{media.stem}.subbed{media.suffix}")
         suffix = out.suffix.lower()
@@ -589,6 +588,16 @@ def run(cfg, mode, media, output, track):
     size = (v["width"], v["height"]) if v else (1920, 1080)
 
     if mode == "subs":
+        # Named like video.eng.ass / video.jpn.ass / video.combined.ass, which media servers
+        # match to the video by language. -o names the file as-is when there's only one.
+        if "source" in tracks and "translation" in tracks and src_code == tr_code:
+            log(f"source is already {tr_name}, so it's the same as the translation; skipping it")
+            tracks = tuple(t for t in tracks if t != "source")
+        base = Path(output).with_suffix("") if output else media.with_suffix("")
+        ext = Path(output).suffix if output else ".ass"
+        files = {t: Path(output) if output and track != "all" else
+                 base.with_name(f"{base.name}.{'combined' if t == 'combined' else langs[t][0]}{ext}")
+                 for t in tracks}
         for t, path in files.items():
             if path.suffix.lower() == ".srt":
                 write_srt(path, cues, t)
