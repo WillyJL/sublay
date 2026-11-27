@@ -1,6 +1,7 @@
 # sublay
 
-Live subtitles + English translation of system audio, as a click-through overlay. Fully local.
+Live subtitles + English translation of system audio, as a click-through overlay, or offline
+for media files. Fully local.
 
 parec (default sink monitor) → Silero VAD → transcribe.cpp (Vulkan) → llama-server (Vulkan) → PyQt6 overlay (XWayland)
 
@@ -36,6 +37,25 @@ uv sync --python /usr/bin/python3.12
 ./sublay.py -p ja                      # merge profiles/ja.toml over config.toml (ja, ru, zh)
 ./profiles/ja.toml --file clip.mkv     # same as ./sublay.py -p ja --file clip.mkv
 ```
+
+### Subtitling files
+
+These run as fast as the GPU allows, with no overlay. After transcribing, every line is
+retranslated knowing the lines that follow it.
+
+```sh
+./sublay.py --subs clip.mkv                    # clip.ass with the translation
+./sublay.py --subs clip.mkv -o out.srt         # SRT instead
+./sublay.py --subs clip.mkv --track all        # clip.translation.ass, clip.combined.ass, clip.source.ass
+./sublay.py --embed clip.mkv                   # clip.subbed.mkv with all three tracks added
+./sublay.py --burn clip.mp4 --track combined   # clip.burned.mp4, source above its translation
+```
+
+`--track` picks `translation`, `source` or `combined` (source above translation, styled like the
+overlay). Embedding into MP4/MOV/WebM adds only unstyled translation and source tracks, since
+their subtitle codecs can't carry styling. Burning re-encodes the video with the source's codec,
+bitrate and pixel format, using VAAPI/NVENC when that works, and copies the audio as-is.
+Defaults are under `[subtitles]` in `config.toml`.
 
 Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in
 `profiles/` override just the parts that differ;

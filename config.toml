@@ -148,6 +148,41 @@ system = "You are an expert subtitle translator. Translate each line the user se
 sampling = { temperature = 0.2, top_p = 0.95, min_p = 0.05 }
 request = { chat_template_kwargs = { enable_thinking = false } }
 
+[subtitles]
+# --subs/--embed/--burn: transcribe and translate a whole file offline. Fonts and colors come
+# from [overlay].
+# What --subs writes and --burn renders: "translation", "source", "combined" (source above its
+# translation), or for --subs "all" (three files). --embed adds all three to Matroska, and only
+# unstyled translation and source to MP4/MOV/WebM.
+track = "translation"
+# Only used to tag tracks; the translation prompts decide the actual language.
+translation_language = "en"
+# Lines longer than this (seconds, or characters with CJK counting double) are split into
+# several cues, in the pauses between words when the STT reports timestamps (whisper, gigaam).
+max_cue_s = 7
+max_cue_chars = 84
+min_cue_s = 1.2
+# Cues stay up this long after speech ends, unless the next one starts first.
+linger_s = 0.4
+# After transcribing everything, retranslate each line with this many following lines as
+# context too (models with a system prompt only).
+second_pass = true
+context_after = 3
+# Sizes and the bottom margin are in pixels at 1080p (scaled to the video). `width` is the
+# fraction of the video width text may use; split-channel lines hug its edges.
+source_size = 34
+translation_size = 52
+margin_v = 50
+width = 0.8
+
+[subtitles.burn]
+# The video is re-encoded with the source's codec, bitrate and pixel format; audio and other
+# streams are copied. "auto" tries VAAPI on each render node, then NVENC, then software;
+# "vaapi", "nvenc" or "none" force one.
+hwaccel = "auto"
+# VAAPI render node, e.g. "/dev/dri/renderD128". "" = the first one that can encode the video.
+device = ""
+
 [overlay]
 # Index into the screen list Qt reports; -1 = primary.
 screen = -1

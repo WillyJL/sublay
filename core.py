@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -235,6 +236,10 @@ def _chars(text):
     return len(re.sub(r"[\W_]+", "", text))
 
 
+def _wide(c):
+    return unicodedata.east_asian_width(c) in "WF"
+
+
 def _pieces(r):
     if r.timestamp_kind == "none":
         return None
@@ -358,7 +363,7 @@ class Transcriber(threading.Thread):
             p = self.prev
             gap = np.zeros(int(min(start_s - p["end"], 0.3) * SR), np.float32)
             joined = np.concatenate([p["audio"], gap, audio])
-            glued = p["text"] + text
+            glued = p["text"] + ("" if _wide(p["text"][-1]) or _wide(text[0]) else " ") + text
             jtext, _, jpieces = self._run(joined)
             self.sink.drop(uid)
             # Where this line's audio starts, in the joined audio and in real time.

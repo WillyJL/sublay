@@ -1,0 +1,477 @@
+"""Offline subtitling: run a media file through the pipeline, then write, embed or burn subtitles."""
+import collections
+import glob
+import json
+import math
+import re
+import subprocess
+import tempfile
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+import core
+from core import _wide, log
+
+TRACKS = ("translation", "combined", "source")
+
+# ISO 639-1 as the STT reports it -> (ISO 639-2/B for track metadata, name for track titles).
+LANGS = {
+    "ar": ("ara", "Arabic"), "cs": ("cze", "Czech"), "da": ("dan", "Danish"), "de": ("ger", "German"),
+    "el": ("gre", "Greek"), "en": ("eng", "English"), "es": ("spa", "Spanish"), "fi": ("fin", "Finnish"),
+    "fr": ("fre", "French"), "he": ("heb", "Hebrew"), "hi": ("hin", "Hindi"), "hu": ("hun", "Hungarian"),
+    "id": ("ind", "Indonesian"), "it": ("ita", "Italian"), "ja": ("jpn", "Japanese"), "ko": ("kor", "Korean"),
+    "nl": ("dut", "Dutch"), "no": ("nor", "Norwegian"), "pl": ("pol", "Polish"), "pt": ("por", "Portuguese"),
+    "ro": ("rum", "Romanian"), "ru": ("rus", "Russian"), "sv": ("swe", "Swedish"), "th": ("tha", "Thai"),
+    "tr": ("tur", "Turkish"), "uk": ("ukr", "Ukrainian"), "vi": ("vie", "Vietnamese"), "zh": ("chi", "Chinese"),
+}
+
+MATROSKA = {".mkv", ".mka", ".mks", ".mk3d"}
+# Containers whose subtitle codecs can't carry styling: no combined track, other tracks plain.
+UNSTYLED = {".mp4": "mov_text", ".m4v": "mov_text", ".mov": "mov_text", ".webm": "webvtt"}
+
+SOFTWARE = {
+    "h264": ["libx264", "-preset", "medium"],
+    "hevc": ["libx265", "-preset", "medium", "-x265-params", "log-level=error"],
+    "av1": ["libsvtav1", "-preset", "8"],
+    "vp9": ["libvpx-vp9", "-row-mt", "1", "-deadline", "good", "-cpu-used", "3"],
+    "vp8": ["libvpx", "-deadline", "good", "-cpu-used", "3"],
+}
+HW_PIX = {"yuv420p", "yuvj420p", "nv12", "yuv420p10le", "p010le"}
+
+
+@dataclass
+class Line:
+    start: float
+    end: float
+    pieces: list | None
+    side: int = -1
+    src: str = ""
+    lang: str = ""
+    tr: str = ""
+
+
+@dataclass
+class Cue:
+    start: float
+    end: float
+    side: int
+    src: str
+    # Translation, or the source itself where there is none (skipped language, not translating).
+    tr: str
+
+
+class Collector(core.Sink):
+    def __init__(self):
+        self.lines = {}
+        self.lock = threading.Lock()
+
+    def timing(self, uid, start, end, pieces):
+        with self.lock:
+            self.lines[uid] = Line(start, end, pieces)
+
+    def source(self, side, uid, text, lang, final, draft):
+        with self.lock:
+            if final and uid in self.lines:
+                line = self.lines[uid]
+                line.side, line.src, line.lang, line.tr = side, text, lang, ""
+
+    def translation(self, uid, text, final):
+        with self.lock:
+            if final and uid in self.lines:
+                self.lines[uid].tr = text
+
+    def drop(self, uid):
+        with self.lock:
+            self.lines.pop(uid, None)
+
+
+def _width(text):
+    return sum(2 if _wide(c) else 1 for c in text)
+
+
+def split_text(text, fracs):
+    """Split text at the break nearest to each fraction of its length, preferring sentence ends,
+    then commas, then spaces (or any point between wide characters). None if it can't."""
+    parts, lo, n = [], 0, len(text)
+    for f in fracs:
+        best = None
+        for i in range(lo + 1, n):
+            a, b = text[i - 1], text[i]
+            spaced = b == " " or _wide(a) or _wide(b)
+            if a in ".!?。！？…♪" and spaced:
+                cost = 0.0
+            elif a in ",;:、，；：" and spaced:
+                cost = 0.03
+            elif b == " " or (_wide(a) and _wide(b)):
+                cost = 0.06
+            else:
+                continue
+            score = abs(i - f * n) / n + cost
+            if best is None or score < best[0]:
+                best = (score, i)
+        if best is None:
+            return None
+        part = text[lo:best[1]].strip()
+        if not part:
+            return None
+        parts.append(part)
+        lo = best[1]
+    last = text[lo:].strip()
+    return parts + [last] if last else None
+
+
+def _cuts(start, end, pieces, n):
+    """(time, fraction of the text) for each of n-1 split points. With STT timestamps (absolute
+    (start, end, chars) pieces), splits go in the pauses between words/segments, at how far into
+    the text the speech has got by then."""
+    if pieces:
+        total = sum(c for *_, c in pieces) or 1
+        bounds, done = [], 0
+        for (_, b0, c0), (a1, _, _) in zip(pieces, pieces[1:]):
+            done += c0
+            bounds.append(((b0 + a1) / 2, done / total, a1 - b0))
+        cuts, lo = [], 0
+        for k in range(1, n):
+            options = range(lo, len(bounds) - (n - 1 - k))
+            if not options:
+                break
+            i = min(options, key=lambda i: abs(bounds[i][1] - k / n) - min(bounds[i][2], 0.5) * 0.2)
+            cuts.append(bounds[i][:2])
+            lo = i + 1
+        if len(cuts) == n - 1:
+            return cuts
+    return [(start + (end - start) * k / n, k / n) for k in range(1, n)]
+
+
+def build_cues(lines, s):
+    cues = []
+    for line in lines:
+        start, end = line.start, line.end
+        pieces = line.pieces and [(start + a, start + b, c) for a, b, c in line.pieces]
+        if pieces:
+            # VAD keeps some audio before speech starts.
+            start = max(start, min(pieces[0][0] - 0.1, end - s["min_cue_s"]))
+        dur = end - start
+        tr = line.tr or line.src
+        longest = max(_width(tr), _width(line.src))
+        n = max(math.ceil(dur / s["max_cue_s"]), math.ceil(longest / s["max_cue_chars"]), 1)
+        n = max(1, min(n, int(dur / s["min_cue_s"])))
+        while n > 1:
+            cuts = _cuts(start, end, pieces, n)
+            fracs = [f for _, f in cuts]
+            src_parts, tr_parts = split_text(line.src, fracs), split_text(tr, fracs)
+            if src_parts and tr_parts:
+                times = [start] + [t for t, _ in cuts] + [end]
+                cues += [Cue(t0, t1, line.side, a, b)
+                         for t0, t1, a, b in zip(times, times[1:], src_parts, tr_parts)]
+                break
+            n -= 1
+        else:
+            cues.append(Cue(start, end, line.side, line.src, tr))
+    cues.sort(key=lambda c: c.start)
+    # Let cues linger after speech ends, and last at least min_cue_s, without running into the
+    # next cue on the same side.
+    by_side = collections.defaultdict(list)
+    for c in cues:
+        by_side[c.side].append(c)
+    for group in by_side.values():
+        for c, nxt in zip(group, group[1:] + [None]):
+            want = max(c.end + s["linger_s"], c.start + s["min_cue_s"])
+            c.end = max(c.end, min(want, nxt.start - 0.05) if nxt else want)
+    return cues
+
+
+def ass_color(spec):
+    spec = spec.strip()
+    m = re.fullmatch(r"rgba?\(([^)]*)\)", spec)
+    if m:
+        parts = [p.strip() for p in m[1].split(",")]
+        r, g, b = (int(float(x)) for x in parts[:3])
+        a = parts[3] if len(parts) > 3 else "255"
+        a = round(float(a) * 255) if "." in a else int(a)
+    else:
+        from PyQt6.QtGui import QColor
+        c = QColor(spec)
+        if not c.isValid():
+            raise SystemExit(f"can't parse color {spec!r}")
+        r, g, b, a = c.red(), c.green(), c.blue(), c.alpha()
+    return f"&H{255 - a:02X}{b:02X}{g:02X}{r:02X}"
+
+
+def _ass_time(t):
+    cs = max(0, round(t * 100))
+    return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
+
+
+def _ass_text(text):
+    return text.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}").replace("\n", "\\N")
+
+
+def write_ass(path, cues, track, cfg, size, title):
+    s, o = cfg["subtitles"], cfg["overlay"]
+    w, h = size
+    # Sizes in [subtitles] are for 1080 lines; libass scales to the actual video.
+    res_y = 1080
+    res_x = round(res_y * w / h)
+    margin = round(res_x * (1 - s["width"]) / 2)
+    bg = ass_color(o["background"])
+
+    def style(name, size, color):
+        return (f"Style: {name},{o['font']},{size},{ass_color(color)},&H000000FF,{bg},{bg},-1,0,0,0,"
+                f"100,100,0,0,3,{max(2, round(size * 0.15))},0,2,{margin},{margin},{s['margin_v']},1")
+
+    out = ["[Script Info]", f"Title: {title}", "ScriptType: v4.00+", f"PlayResX: {res_x}", f"PlayResY: {res_y}",
+           "WrapStyle: 0", "ScaledBorderAndShadow: yes", "YCbCr Matrix: None", "",
+           "[V4+ Styles]",
+           "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+           "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+           "Alignment, MarginL, MarginR, MarginV, Encoding",
+           style("Source", s["source_size"], o["source_color"]),
+           style("Translation", s["translation_size"], o["translation_color"]), "",
+           "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+    for c in cues:
+        # Split channels: left speaker in the bottom left of the text area, right in the bottom right.
+        an = {-1: "", 0: "{\\an1}", 1: "{\\an3}"}[c.side]
+        if track == "source":
+            name, text = "Source", _ass_text(c.src)
+        elif track == "translation" or c.tr == c.src:
+            name, text = "Translation", _ass_text(c.tr)
+        else:
+            name, text = "Source", f"{_ass_text(c.src)}\\N{{\\rTranslation}}{_ass_text(c.tr)}"
+        out.append(f"Dialogue: 0,{_ass_time(c.start)},{_ass_time(c.end)},{name},,0,0,0,,{an}{text}")
+    Path(path).write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+def _srt_time(t):
+    ms = max(0, round(t * 1000))
+    return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
+
+
+def write_srt(path, cues, track):
+    out = []
+    for i, c in enumerate(cues, 1):
+        text = {"source": c.src, "translation": c.tr}.get(track) or (c.tr if c.tr == c.src else f"{c.src}\n{c.tr}")
+        out += [str(i), f"{_srt_time(c.start)} --> {_srt_time(c.end)}", text, ""]
+    Path(path).write_text("\n".join(out), encoding="utf-8")
+
+
+def probe(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"ffprobe failed on {path}: {r.stderr.strip()}")
+    return json.loads(r.stdout)
+
+
+def video_stream(info):
+    return next((s for s in info["streams"] if s["codec_type"] == "video"
+                 and not s.get("disposition", {}).get("attached_pic")), None)
+
+
+def video_bitrate(info, v):
+    if v.get("bit_rate"):
+        return int(v["bit_rate"])
+    for k, val in v.get("tags", {}).items():
+        if k.upper().startswith("BPS") and val.isdigit():
+            return int(val)
+    fmt = info["format"]
+    total = int(fmt.get("bit_rate") or 0) or int(int(fmt["size"]) * 8 / float(fmt["duration"]))
+    others = sum(int(s.get("bit_rate") or 0) for s in info["streams"] if s is not v)
+    return max(total - others, 100_000)
+
+
+def _encoders():
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True)
+    return set(re.findall(r"^ \S{6} (\S+)", r.stdout, re.M))
+
+
+def hw_encoder(cfg, codec, pix_fmt, w, h):
+    """First hardware encoder for the source codec that can encode a frame of its size, as
+    (kind, vaapi device or None, encoder, upload format), or None."""
+    b = cfg["subtitles"]["burn"]
+    if b["hwaccel"] == "none" or pix_fmt not in HW_PIX:
+        return None
+    fmt = "p010" if "10" in pix_fmt else "nv12"
+    name = {"mpeg2video": "mpeg2"}.get(codec, codec)
+    have = _encoders()
+    cands = []
+    if b["hwaccel"] in ("auto", "vaapi"):
+        cands += [("vaapi", d) for d in ([b["device"]] if b["device"] else sorted(glob.glob("/dev/dri/renderD*")))]
+    if b["hwaccel"] in ("auto", "nvenc"):
+        cands.append(("nvenc", None))
+    for kind, dev in cands:
+        enc = f"{name}_{kind}"
+        if enc not in have:
+            continue
+        test = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=black:s={w}x{h}:d=0.1"]
+        if kind == "vaapi":
+            test += ["-vaapi_device", dev, "-vf", f"format={fmt},hwupload"]
+        else:
+            test += ["-pix_fmt", "p010le" if fmt == "p010" else fmt]
+        test += ["-c:v", enc, "-frames:v", "1", "-f", "null", "-"]
+        try:
+            if subprocess.run(test, capture_output=True, timeout=30).returncode == 0:
+                return kind, dev, enc, fmt
+        except subprocess.TimeoutExpired:
+            pass
+    return None
+
+
+def burn(cfg, media, ass, out, info):
+    v = video_stream(info)
+    codec, pix = v["codec_name"], v.get("pix_fmt", "yuv420p")
+    rate = video_bitrate(info, v)
+    hw = hw_encoder(cfg, codec, pix, v["width"], v["height"])
+    maps = ["-map", f"0:{v['index']}", "-map", "0:a?", "-map", "0:s?"]
+    if out.suffix.lower() in MATROSKA:
+        maps += ["-map", "0:t?"]
+    tail = ["-b:v", str(rate), "-c:a", "copy", "-c:s", "copy", "-fps_mode", "passthrough", str(out)]
+    vf = f"subtitles={ass}"
+    for attempt in ([hw] if hw else []) + [None]:
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y"]
+        if attempt is None:
+            enc = ["-c:v", *SOFTWARE.get(codec, [codec]), "-pix_fmt", pix]
+            filt = vf
+            log(f"burning in with {enc[1]} at {rate // 1000} kb/s")
+        else:
+            kind, dev, encoder, fmt = attempt
+            enc = ["-c:v", encoder]
+            if kind == "vaapi":
+                cmd += ["-vaapi_device", dev]
+                filt = f"{vf},format={fmt},hwupload"
+            else:
+                filt = vf
+                enc += ["-pix_fmt", pix]
+            log(f"burning in with {encoder}{f' on {dev}' if dev else ''} at {rate // 1000} kb/s")
+        cmd += ["-i", str(media), *maps, "-vf", filt, *enc, *tail]
+        if subprocess.run(cmd).returncode == 0:
+            return
+        if attempt is not None:
+            log("hardware encode failed, retrying in software")
+    raise SystemExit("ffmpeg failed to burn in subtitles")
+
+
+def embed(cfg, media, files, out, info, codec, langs):
+    n_sub = sum(s["codec_type"] == "subtitle" for s in info["streams"])
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(media)]
+    for path in files.values():
+        cmd += ["-i", str(path)]
+    cmd += ["-map", "0", "-map", "-0:d?"]
+    for i in range(len(files)):
+        cmd += ["-map", f"{i + 1}"]
+    cmd += ["-c", "copy"]
+    for j in range(n_sub):
+        cmd += [f"-disposition:s:{j}", "-default"]
+    for i, track in enumerate(files):
+        idx = n_sub + i
+        code, title = langs[track]
+        cmd += [f"-c:s:{idx}", codec, f"-metadata:s:s:{idx}", f"language={code}",
+                f"-metadata:s:s:{idx}", f"title={title}", f"-metadata:s:s:{idx}", f"handler_name={title}",
+                f"-disposition:s:{idx}", "default" if i == 0 else "0"]
+    cmd.append(str(out))
+    if subprocess.run(cmd).returncode:
+        raise SystemExit("ffmpeg failed to embed subtitles")
+
+
+def refine(translator, lines, cfg):
+    """Second pass: retranslate every line knowing what comes after it, not just before."""
+    n_after, n_before = cfg["subtitles"]["context_after"], cfg["translate"]["context_lines"]
+    todo = [l for l in lines if l.src and l.lang not in translator.skip]
+    history = []
+    log(f"second pass: retranslating {len(todo)} lines with {n_after} lines of lookahead")
+    for i, line in enumerate(todo):
+        after = [l.src for l in todo[i + 1:i + 1 + n_after]]
+        try:
+            out = translator.translate(line.src, history[-n_before:] if n_before else [], after)
+        except OSError as e:
+            log("translation failed:", e)
+            continue
+        if out:
+            if out != line.tr:
+                core.dlog(f"refined {line.tr!r} -> {out!r}")
+            line.tr = out
+            history.append((None, line.src, out))
+
+
+def _lang(code):
+    return LANGS.get(code, ("und", code.upper() if code else "Original"))
+
+
+def run(cfg, mode, media, output, track):
+    media = Path(media)
+    if not media.is_file():
+        raise SystemExit(f"no such file: {media}")
+    s = cfg["subtitles"]
+    translating = cfg["translate"]["enabled"]
+    track = track or s["track"]
+    info = probe(media)
+    v = video_stream(info)
+    if mode == "subs":
+        out = Path(output) if output else media.with_suffix(".ass")
+        tracks = TRACKS if track == "all" else (track,)
+        if not translating:
+            tracks = ("source",)
+        files = {t: out.with_suffix(f".{t}{out.suffix}") if track == "all" else out for t in tracks}
+    elif mode == "embed":
+        out = Path(output) if output else media.with_name(f"{media.stem}.subbed{media.suffix}")
+        suffix = out.suffix.lower()
+        if suffix not in MATROSKA and suffix not in UNSTYLED:
+            raise SystemExit(f"can't embed subtitles in {suffix or 'that'}; use .mkv, .mp4, .mov or .webm")
+        tracks = ("source",) if not translating else TRACKS if suffix in MATROSKA else ("translation", "source")
+    else:
+        if track == "all":
+            raise SystemExit("--track all only works with --subs")
+        if not v:
+            raise SystemExit(f"{media} has no video to burn subtitles into")
+        out = Path(output) if output else media.with_name(f"{media.stem}.burned{media.suffix}")
+        tracks = ("source" if not translating else track,)
+    if out.resolve() == media.resolve():
+        raise SystemExit("output would overwrite the input")
+
+    cfg["audio"]["file"] = str(media)
+    sink = Collector()
+    pipeline = core.Pipeline(cfg, sink, live=False)
+    try:
+        pipeline.start()
+        pipeline.wait()
+        lines = sorted((l for l in sink.lines.values() if l.src), key=lambda l: l.start)
+        if translating and s["second_pass"] and lines:
+            if pipeline.translator.m["style"] == "vntl" or not pipeline.translator.m.get("system"):
+                log("second pass skipped: the translator has no system prompt to put lookahead in")
+            else:
+                refine(pipeline.translator, lines, cfg)
+    finally:
+        pipeline.stop()
+    if not lines:
+        raise SystemExit("no speech found")
+
+    cues = build_cues(lines, s)
+    src_lang = collections.Counter(l.lang for l in lines).most_common(1)[0][0]
+    (src_code, src_name), (tr_code, tr_name) = _lang(src_lang), _lang(s["translation_language"])
+    langs = {"source": (src_code, src_name), "translation": (tr_code, tr_name),
+             "combined": (tr_code, f"{tr_name} + {src_name}")}
+    size = (v["width"], v["height"]) if v else (1920, 1080)
+
+    if mode == "subs":
+        for t, path in files.items():
+            if path.suffix.lower() == ".srt":
+                write_srt(path, cues, t)
+            else:
+                write_ass(path, cues, t, cfg, size, langs[t][1])
+            log(f"wrote {path}")
+        return
+    with tempfile.TemporaryDirectory(prefix="sublay-") as tmp:
+        styled = mode == "burn" or out.suffix.lower() in MATROSKA
+        files = {}
+        for t in tracks:
+            files[t] = Path(tmp) / f"{t}.{'ass' if styled else 'srt'}"
+            if styled:
+                write_ass(files[t], cues, t, cfg, size, langs[t][1])
+            else:
+                write_srt(files[t], cues, t)
+        if mode == "embed":
+            embed(cfg, media, files, out, info, "ass" if styled else UNSTYLED[out.suffix.lower()], langs)
+        else:
+            burn(cfg, media, files[tracks[0]], out, info)
+    log(f"wrote {out}")
