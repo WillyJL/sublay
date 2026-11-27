@@ -3,6 +3,7 @@ import collections
 import glob
 import json
 import math
+import os
 import re
 import subprocess
 import tempfile
@@ -287,8 +288,8 @@ def _encoders():
 
 
 def hw_encoder(cfg, codec, pix_fmt, w, h):
-    """First hardware encoder for the source codec that can encode a frame of its size, as
-    (kind, vaapi device or None, encoder, upload format), or None."""
+    """First hardware encoder for the source codec that can encode a frame of its size and decodes
+    back at that size, as (kind, vaapi device or None, encoder, upload format), or None."""
     b = cfg["subtitles"]["burn"]
     if b["hwaccel"] == "none" or pix_fmt not in HW_PIX:
         return None
@@ -309,16 +310,131 @@ def hw_encoder(cfg, codec, pix_fmt, w, h):
             test += ["-vaapi_device", dev, "-vf", f"format={fmt},hwupload"]
         else:
             test += ["-pix_fmt", "p010le" if fmt == "p010" else fmt]
-        test += ["-c:v", enc, "-frames:v", "1", "-f", "null", "-"]
-        try:
-            if subprocess.run(test, capture_output=True, timeout=30).returncode == 0:
+        with tempfile.TemporaryDirectory(prefix="sublay-") as tmp:
+            frame = Path(tmp) / "probe.mkv"
+            test += ["-c:v", enc, "-frames:v", "1", str(frame)]
+            try:
+                if subprocess.run(test, capture_output=True, timeout=30).returncode:
+                    continue
+            except subprocess.TimeoutExpired:
+                continue
+            # radeonsi's av1_vaapi pads to its block size without signalling the crop.
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(frame), "-vf", "showinfo", "-f", "null", "-"],
+                               capture_output=True, text=True)
+            got = re.search(r" s:(\d+)x(\d+) ", r.stderr)
+            if got and (int(got[1]), int(got[2])) == (w, h):
                 return kind, dev, enc, fmt
-        except subprocess.TimeoutExpired:
-            pass
+            core.dlog(f"{enc} on {dev} decodes as {got and got[1]}x{got and got[2]}, not {w}x{h}")
     return None
 
 
+class EncodeError(Exception):
+    pass
+
+
+def _encoder(attempt, codec, pix):
+    """(encoder, kind, global args, filter suffix, codec args) for a hw_encoder() result or software."""
+    if attempt is None:
+        sw = SOFTWARE.get(codec, [codec])
+        return sw[0], "software", [], "", ["-c:v", *sw, "-pix_fmt", pix]
+    kind, dev, encoder, fmt = attempt
+    if kind == "vaapi":
+        return encoder, kind, ["-vaapi_device", dev], f",format={fmt},hwupload", ["-c:v", encoder]
+    return encoder, kind, [], "", ["-c:v", encoder, "-pix_fmt", pix]
+
+
+def _quality(encoder, kind):
+    """Constant-quality option and the (best, worst) range searched, or None if there isn't one."""
+    if kind == "vaapi":
+        # av1_vaapi takes 0-255 instead of the usual QP scale.
+        return ("-global_quality", 30, 230) if encoder.startswith("av1") else \
+            ("-global_quality", 12, 45) if encoder[:4] in ("h264", "hevc") else None
+    if kind == "nvenc":
+        return "-cq", 12, 51
+    return {"libx264": ("-crf", 12, 40), "libx265": ("-crf", 12, 40), "libsvtav1": ("-crf", 12, 58),
+            "libvpx-vp9": ("-crf", 12, 58)}.get(encoder)
+
+
+def _rate_control(encoder, kind, flag, q):
+    if kind == "vaapi":
+        return ["-rc_mode", "CQP", flag, str(q)]
+    if kind == "nvenc" or encoder == "libvpx-vp9":
+        return ["-b:v", "0", flag, str(q)]
+    return [flag, str(q)]
+
+
+def _has_vmaf():
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True)
+    return " libvmaf " in r.stdout
+
+
+def _references(media, info, v, ass, tmp, b):
+    """Short lossless clips of the video with subtitles rendered in, spread over the video."""
+    pix = v.get("pix_fmt", "yuv420p")
+    dur = float(v.get("duration") or info["format"].get("duration") or 0)
+    n, length = b["samples"], b["sample_s"]
+    spans = [(None, None)] if dur <= n * length * 2 else \
+        [(dur * (i + 0.5) / n - length / 2, length) for i in range(n)]
+    refs = []
+    for i, (ss, t) in enumerate(spans):
+        ref = Path(tmp) / f"ref{i}.mkv"
+        # -copyts keeps the original timestamps, which the subtitles filter needs; Matroska
+        # can't take them afterwards.
+        cmd = ["ffmpeg", "-v", "error", "-y", *(["-ss", f"{ss:.3f}", "-copyts"] if ss is not None else []),
+               "-i", str(media), *(["-t", str(t)] if t else []), "-map", f"0:{v['index']}",
+               "-vf", f"subtitles={ass},setpts=PTS-STARTPTS", "-c:v", "ffv1", "-pix_fmt", pix, "-fps_mode", "passthrough", str(ref)]
+        if subprocess.run(cmd).returncode:
+            raise SystemExit("ffmpeg failed to cut quality samples")
+        refs.append(ref)
+    return refs
+
+
+def _last_line(text):
+    return (text.strip().splitlines() or ["no output"])[-1]
+
+
+def _vmaf(dist, ref):
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(dist), "-i", str(ref), "-lavfi",
+                        f"libvmaf=n_threads={os.cpu_count()}", "-f", "null", "-"],
+                       capture_output=True, text=True)
+    m = re.search(r"VMAF score: ([\d.]+)", r.stderr)
+    if not m:
+        raise EncodeError(f"vmaf failed: {_last_line(r.stderr)}")
+    return float(m[1])
+
+
+def _search(refs, enc, quality, target, tmp):
+    """The worst quality setting whose mean VMAF over the samples still reaches target."""
+    encoder, kind, pre, suffix, args = enc
+    flag, lo, hi = quality
+    scores = {}
+
+    def score(q):
+        total = 0.0
+        for i, ref in enumerate(refs):
+            dist = Path(tmp) / f"dist{i}.mkv"
+            cmd = ["ffmpeg", "-v", "error", "-y", *pre, "-i", str(ref), *(["-vf", suffix[1:]] if suffix else []),
+                   *args, *_rate_control(encoder, kind, flag, q), "-an", str(dist)]
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode:
+                raise EncodeError(_last_line(r.stderr))
+            total += _vmaf(dist, ref)
+        scores[q] = total / len(refs)
+        core.dlog(f"{encoder} {flag.lstrip('-')} {q}: vmaf {scores[q]:.2f}")
+        return scores[q]
+
+    # Higher settings are worse; find the highest that still passes.
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if score(mid) >= target:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo, scores.get(lo) or score(lo)
+
+
 def burn(cfg, media, ass, out, info):
+    b = cfg["subtitles"]["burn"]
     v = video_stream(info)
     codec, pix = v["codec_name"], v.get("pix_fmt", "yuv420p")
     rate = video_bitrate(info, v)
@@ -326,29 +442,42 @@ def burn(cfg, media, ass, out, info):
     maps = ["-map", f"0:{v['index']}", "-map", "0:a?", "-map", "0:s?"]
     if out.suffix.lower() in MATROSKA:
         maps += ["-map", "0:t?"]
-    tail = ["-b:v", str(rate), "-c:a", "copy", "-c:s", "copy", "-fps_mode", "passthrough", str(out)]
-    vf = f"subtitles={ass}"
-    for attempt in ([hw] if hw else []) + [None]:
-        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y"]
-        if attempt is None:
-            enc = ["-c:v", *SOFTWARE.get(codec, [codec]), "-pix_fmt", pix]
-            filt = vf
-            log(f"burning in with {enc[1]} at {rate // 1000} kb/s")
-        else:
-            kind, dev, encoder, fmt = attempt
-            enc = ["-c:v", encoder]
-            if kind == "vaapi":
-                cmd += ["-vaapi_device", dev]
-                filt = f"{vf},format={fmt},hwupload"
-            else:
-                filt = vf
-                enc += ["-pix_fmt", pix]
-            log(f"burning in with {encoder}{f' on {dev}' if dev else ''} at {rate // 1000} kb/s")
-        cmd += ["-i", str(media), *maps, "-vf", filt, *enc, *tail]
-        if subprocess.run(cmd).returncode == 0:
-            return
-        if attempt is not None:
-            log("hardware encode failed, retrying in software")
+    tail = ["-c:a", "copy", "-c:s", "copy", "-fps_mode", "passthrough", str(out)]
+    with tempfile.TemporaryDirectory(prefix="sublay-") as tmp:
+        refs = None
+        if b["vmaf"] and _has_vmaf():
+            log("cutting quality samples")
+            refs = _references(media, info, v, ass, tmp, b)
+        elif b["vmaf"]:
+            log("ffmpeg has no libvmaf, so quality can't be measured; going by bitrate")
+        for attempt in ([hw] if hw else []) + [None]:
+            enc = _encoder(attempt, codec, pix)
+            encoder, kind, pre, suffix, args = enc
+            where = f"{encoder}{f' on {attempt[1]}' if attempt and attempt[1] else ''}"
+            quality = refs and _quality(encoder, kind)
+            try:
+                if quality:
+                    log(f"finding the {where} setting that reaches VMAF {b['vmaf']}")
+                    q, got = _search(refs, enc, quality, b["vmaf"], tmp)
+                    rc = _rate_control(encoder, kind, quality[0], q)
+                    how = f"{quality[0].lstrip('-')} {q} (VMAF {got:.1f})"
+                else:
+                    rc = ["-b:v", str(int(rate * b["bitrate_scale"]))]
+                    how = f"{int(rate * b['bitrate_scale']) // 1000} kb/s"
+            except EncodeError as e:
+                if attempt is None:
+                    raise SystemExit(f"quality search failed: {e}")
+                log(f"{where} failed ({e}), trying software")
+                continue
+            log(f"burning in with {where} at {how}")
+            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y", *pre, "-i", str(media), *maps,
+                   "-vf", f"subtitles={ass}{suffix}", *args, *rc, *tail]
+            if subprocess.run(cmd).returncode == 0:
+                new = video_bitrate(probe(out), video_stream(probe(out)))
+                log(f"video at {new // 1000} kb/s, source {rate // 1000} kb/s")
+                return
+            if attempt is not None:
+                log("hardware encode failed, retrying in software")
     raise SystemExit("ffmpeg failed to burn in subtitles")
 
 

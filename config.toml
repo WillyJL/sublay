@@ -176,12 +176,19 @@ margin_v = 50
 width = 0.8
 
 [subtitles.burn]
-# The video is re-encoded with the source's codec, bitrate and pixel format; audio and other
-# streams are copied. "auto" tries VAAPI on each render node, then NVENC, then software;
+# The video is re-encoded with the source's codec and pixel format; audio and other streams
+# are copied. "auto" tries VAAPI on each render node, then NVENC, then software;
 # "vaapi", "nvenc" or "none" force one.
 hwaccel = "auto"
 # VAAPI render node, e.g. "/dev/dri/renderD128". "" = the first one that can encode the video.
 device = ""
+# Encode at the lowest quality setting whose VMAF (vs the source with subtitles drawn in) still
+# averages this over a few short samples. ~95 is hard to tell from the source. 0 = off.
+vmaf = 95
+samples = 4
+sample_s = 4
+# Without VMAF (off, ffmpeg lacks libvmaf, or the encoder has no quality mode): source bitrate × this.
+bitrate_scale = 1.5
 
 [overlay]
 # Index into the screen list Qt reports; -1 = primary.

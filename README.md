@@ -53,8 +53,10 @@ retranslated knowing the lines that follow it.
 
 `--track` picks `translation` (default), `source`, `combined` (source above translation, styled
 like the overlay) or, except for `--burn`, `all`. Embedding into MP4/MOV/WebM leaves out the
-combined track and the styling, since their subtitle codecs can't carry it. Burning re-encodes the video with the source's codec,
-bitrate and pixel format, using VAAPI/NVENC when that works, and copies the audio as-is.
+combined track and the styling, since their subtitle codecs can't carry it. Burning re-encodes the video with the source's codec
+and pixel format, using VAAPI/NVENC when that works, at the lowest quality setting that still
+measures as visually the same as the source (VMAF 95 over a few samples), and copies the audio
+as-is.
 Defaults are under `[subtitles]` in `config.toml`.
 
 Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in
