@@ -11,8 +11,8 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-import core
-from core import _wide, log
+from . import core
+from .core import _wide, log
 
 TRACKS = ("translation", "combined", "source")
 

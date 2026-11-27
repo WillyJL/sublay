@@ -8,8 +8,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-import core
-from core import log
+from . import core
+from .core import log
 
 
 class Bridge(QtCore.QObject):

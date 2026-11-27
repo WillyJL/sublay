@@ -22,7 +22,7 @@ cmake -S vendor/llama.cpp -B vendor/llama.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=
 cmake --build vendor/llama.cpp/build --target llama-server
 
 uv sync --python /usr/bin/python3.12
-./fetch_models.py          # selected models; `all` or model keys for others
+./sublay.py --fetch        # selected models; `all` or model keys for others
 ```
 
 ## Usage
@@ -61,4 +61,4 @@ Defaults are under `[subtitles]` in `config.toml`.
 
 Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in
 `profiles/` override just the parts that differ;
-`./fetch_models.py -p NAME` fetches a profile's models.
+`./sublay.py -p NAME --fetch` fetches a profile's models.

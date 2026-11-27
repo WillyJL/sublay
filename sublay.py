@@ -4,8 +4,7 @@ import fcntl
 import os
 import sys
 
-import config
-import core
+from modules import config, core
 
 
 def single_instance():
@@ -39,6 +38,8 @@ def main():
     media.add_argument("--subs", metavar="MEDIA", help="write a subtitle file for MEDIA (.ass, or .srt via -o)")
     media.add_argument("--embed", metavar="MEDIA", help="copy MEDIA with subtitle tracks added")
     media.add_argument("--burn", metavar="MEDIA", help="re-encode MEDIA's video with subtitles rendered in")
+    media.add_argument("--fetch", nargs="*", metavar="KEY",
+                       help="download the selected VAD/STT/translator models, the given model keys, or all")
     ap.add_argument("-o", "--output", help="output path for --subs/--embed/--burn")
     ap.add_argument("--track", choices=["translation", "source", "combined", "all"],
                     help="what --subs writes, --embed adds and --burn renders (all: every track); default from config")
@@ -61,13 +62,17 @@ def main():
     if args.split:
         cfg["audio"]["split_channels"] = True
 
+    if args.fetch is not None:
+        from modules.fetch import fetch
+        fetch(cfg, args.fetch)
+        return
     core.load_tc(args.verbose)
     mode = next((m for m in ("subs", "embed", "burn") if getattr(args, m)), None)
     if mode:
-        import subtitles
+        from modules import subtitles
         subtitles.run(cfg, mode, getattr(args, mode), args.output, args.track)
     else:
-        import overlay
+        from modules import overlay
         overlay.run(cfg)
 
 

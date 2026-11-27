@@ -1,5 +1,5 @@
 # Paths are relative to this file. Model keys below are what `stt.model` /
-# `translate.model` select; `./fetch_models.py <key>...` downloads them.
+# `translate.model` select; `./sublay.py --fetch <key>...` downloads them.
 
 [audio]
 # Any PulseAudio/PipeWire source name; @DEFAULT_MONITOR@ follows the default output.
