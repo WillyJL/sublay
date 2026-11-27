@@ -47,13 +47,13 @@ retranslated knowing the lines that follow it.
 ./sublay.py --subs clip.mkv                    # clip.ass with the translation
 ./sublay.py --subs clip.mkv -o out.srt         # SRT instead
 ./sublay.py --subs clip.mkv --track all        # clip.translation.ass, clip.combined.ass, clip.source.ass
-./sublay.py --embed clip.mkv                   # clip.subbed.mkv with all three tracks added
+./sublay.py --embed clip.mkv --track all       # clip.subbed.mkv with all three tracks added
 ./sublay.py --burn clip.mp4 --track combined   # clip.burned.mp4, source above its translation
 ```
 
-`--track` picks `translation`, `source` or `combined` (source above translation, styled like the
-overlay). Embedding into MP4/MOV/WebM adds only unstyled translation and source tracks, since
-their subtitle codecs can't carry styling. Burning re-encodes the video with the source's codec,
+`--track` picks `translation` (default), `source`, `combined` (source above translation, styled
+like the overlay) or, except for `--burn`, `all`. Embedding into MP4/MOV/WebM leaves out the
+combined track and the styling, since their subtitle codecs can't carry it. Burning re-encodes the video with the source's codec,
 bitrate and pixel format, using VAAPI/NVENC when that works, and copies the audio as-is.
 Defaults are under `[subtitles]` in `config.toml`.
 

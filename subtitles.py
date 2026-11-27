@@ -418,7 +418,13 @@ def run(cfg, mode, media, output, track):
         suffix = out.suffix.lower()
         if suffix not in MATROSKA and suffix not in UNSTYLED:
             raise SystemExit(f"can't embed subtitles in {suffix or 'that'}; use .mkv, .mp4, .mov or .webm")
-        tracks = ("source",) if not translating else TRACKS if suffix in MATROSKA else ("translation", "source")
+        tracks = TRACKS if track == "all" else (track,)
+        if suffix not in MATROSKA:
+            if track == "combined":
+                raise SystemExit(f"{suffix} subtitles can't be styled, so there's no combined track; use .mkv")
+            tracks = tuple(t for t in tracks if t != "combined")
+        if not translating:
+            tracks = ("source",)
     else:
         if track == "all":
             raise SystemExit("--track all only works with --subs")

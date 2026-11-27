@@ -151,9 +151,9 @@ request = { chat_template_kwargs = { enable_thinking = false } }
 [subtitles]
 # --subs/--embed/--burn: transcribe and translate a whole file offline. Fonts and colors come
 # from [overlay].
-# What --subs writes and --burn renders: "translation", "source", "combined" (source above its
-# translation), or for --subs "all" (three files). --embed adds all three to Matroska, and only
-# unstyled translation and source to MP4/MOV/WebM.
+# What --subs writes, --embed adds and --burn renders: "translation", "source", "combined"
+# (source above its translation), or for --subs/--embed "all" (three files/tracks). MP4/MOV/WebM
+# subtitles can't be styled, so embedding there leaves out the combined track.
 track = "translation"
 # Only used to tag tracks; the translation prompts decide the actual language.
 translation_language = "en"

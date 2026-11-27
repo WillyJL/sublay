@@ -37,11 +37,11 @@ def main():
     media = ap.add_mutually_exclusive_group()
     media.add_argument("--file", help="play a media file through the pipeline instead of system audio")
     media.add_argument("--subs", metavar="MEDIA", help="write a subtitle file for MEDIA (.ass, or .srt via -o)")
-    media.add_argument("--embed", metavar="MEDIA", help="copy MEDIA with translation, combined and source tracks added")
+    media.add_argument("--embed", metavar="MEDIA", help="copy MEDIA with subtitle tracks added")
     media.add_argument("--burn", metavar="MEDIA", help="re-encode MEDIA's video with subtitles rendered in")
     ap.add_argument("-o", "--output", help="output path for --subs/--embed/--burn")
     ap.add_argument("--track", choices=["translation", "source", "combined", "all"],
-                    help="what --subs writes (all: three files) and --burn renders; default from config")
+                    help="what --subs writes, --embed adds and --burn renders (all: every track); default from config")
     ap.add_argument("--split", action="store_true", help="transcribe left and right channels separately")
     ap.add_argument("-v", "--verbose", action="store_true", help="show native logs")
     ap.add_argument("--debug", action="store_true", help="log partials, drops and join decisions")
