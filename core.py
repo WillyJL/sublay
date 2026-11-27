@@ -1,0 +1,658 @@
+"""Audio -> VAD -> STT -> translation pipeline, shared by the live overlay and offline subtitling."""
+import collections
+import http.client
+import itertools
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+os.environ.setdefault("TRANSCRIBE_LIBRARY", str(ROOT / "vendor/transcribe.cpp/build/src/libtranscribe.so"))
+# Keep game-only Vulkan layers out of the inference processes.
+os.environ.update(DISABLE_MANGOHUD="1", DISABLE_LSFGVK="1", DISABLE_LOW_LATENCY_LAYER="1")
+
+import numpy as np
+
+SR = 16000
+
+DEBUG = False
+tc = None
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def dlog(*a):
+    if DEBUG:
+        log("DEBUG", *a)
+
+
+def load_tc(verbose):
+    global tc
+    if verbose:
+        import transcribe_cpp
+    else:
+        # Importing sets up the ggml backends, whose device listing goes straight to stderr
+        # before a log callback can be installed.
+        saved = os.dup(2)
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, 2)
+        try:
+            import transcribe_cpp
+        finally:
+            os.dup2(saved, 2)
+            os.close(saved)
+            os.close(devnull)
+        transcribe_cpp.set_log_callback(lambda level, msg: level == 3 and log("transcribe:", msg.strip()))
+    tc = transcribe_cpp
+
+
+def pick_device(name):
+    for d in tc.backends():
+        if d.name == name:
+            return d
+    sys.exit(f"device {name!r} not found; have: {[d.name for d in tc.backends()]}")
+
+
+class Sink:
+    """Where the pipeline reports lines. Called from worker threads."""
+
+    def source(self, side, uid, text, lang, final, draft):
+        """side: -1 mixed, 0 left, 1 right."""
+
+    def timing(self, uid, start, end, pieces):
+        """Sent right before a final source line. Seconds into the audio; pieces are
+        (start, end, chars) relative to start when the STT reports timestamps, else None."""
+
+    def translation(self, uid, text, final):
+        pass
+
+    def drop(self, uid):
+        pass
+
+
+@dataclass
+class Utterance:
+    uid: int
+    start: int
+    frames: list = field(default_factory=list)
+    probs: list = field(default_factory=list)
+
+    def audio(self, n=None):
+        return np.concatenate(self.frames[:n])
+
+    def peak(self, n=None):
+        return max(self.probs[:n], default=0.0)
+
+
+class Capture(threading.Thread):
+    """System audio -> Silero VAD -> utterances. channel: -1 mixes to mono, 0/1 take left/right.
+    realtime: play files at their own pace instead of decoding as fast as possible."""
+
+    def __init__(self, cfg, vad_model, uids, channel=-1, realtime=True):
+        super().__init__(daemon=True)
+        self.cfg = cfg
+        self.on_final = None
+        self.on_end = lambda: None
+        self.uids = uids
+        self.channel = channel
+        self.realtime = realtime
+        self.vad = vad_model.vad_session()
+        self.frame = vad_model.vad_info.frame_samples
+        ms = self.frame * 1000 / SR
+        v = cfg["vad"]
+        self.th = v["threshold"]
+        self.neg_th = max(self.th - 0.15, 0.01)
+        self.silence_frames = int(v["min_silence_ms"] / ms)
+        self.min_frames = int(v["min_speech_ms"] / ms)
+        self.max_frames = int(v["max_segment_s"] * 1000 / ms)
+        self.split_window = int(3000 / ms)
+        self.preroll = collections.deque(maxlen=int(v["preroll_ms"] / ms))
+        self.gate = v.get("gate", True)
+        self.min_peak = v.get("min_peak", 0.0)
+        # Ungated: leading non-speech longer than this is split into its own line at onset.
+        self.lead_max = self.preroll.maxlen + int(1000 / ms)
+        self.agc_max = v["agc_max_gain"]
+        self.agc_decay = 0.5 ** (ms / 500)
+        self.env = 1e-4
+        self.lock = threading.Lock()
+        self.current = None
+        self.pos = 0
+        self.proc = None
+
+    def snapshot(self):
+        with self.lock:
+            u = self.current
+            return (u.uid, len(u.frames), u) if u else None
+
+    def _new(self, start, frames=(), probs=()):
+        return Utterance(next(self.uids), start, list(frames), list(probs))
+
+    def run(self):
+        try:
+            self._run()
+        finally:
+            self.on_end()
+
+    def _run(self):
+        channels = 1 if self.channel < 0 else 2
+        if self.cfg["audio"].get("file"):
+            cmd = ["ffmpeg", "-loglevel", "error", *(["-re"] if self.realtime else []),
+                   "-i", self.cfg["audio"]["file"], "-f", "f32le", "-ar", str(SR), "-ac", str(channels), "-"]
+        else:
+            cmd = ["parec", f"--device={self.cfg['audio']['source']}", "--format=float32le",
+                   f"--rate={SR}", f"--channels={channels}", "--latency-msec=30", "--raw"]
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+        nbytes = self.frame * 4 * channels
+        pending_p = collections.deque()
+        pending_a = collections.deque()
+        silence = speech = 0
+        while True:
+            buf = self.proc.stdout.read(nbytes)
+            if len(buf) < nbytes:
+                log("audio capture ended")
+                with self.lock:
+                    u, self.current = self.current, None
+                if u:
+                    self.on_final(u.uid, u.audio(), u.start, u.start + len(u.frames), False)
+                return
+            a = np.frombuffer(buf, np.float32)
+            a = a.copy() if self.channel < 0 else a[self.channel::2].copy()
+            pending_a.append(a)
+            # Silero stops hearing quiet speech after loud audio; normalize what it sees.
+            self.env = max(float(np.abs(a).max()), self.env * self.agc_decay, 1e-4)
+            gain = min(max(0.3 / self.env, 1.0), self.agc_max)
+            pending_p.extend(self.vad.stream_feed(a * gain).probs)
+            while pending_p and pending_a:
+                a, p = pending_a.popleft(), pending_p.popleft()
+                self.pos += 1
+                with self.lock:
+                    u = self.current
+                    if u is None:
+                        if p >= self.th or not self.gate:
+                            self.current = self._new(self.pos - 1 - len(self.preroll), [*self.preroll, a],
+                                                     [0.0] * len(self.preroll) + [p])
+                            self.preroll.clear()
+                            silence, speech = 0, int(p >= self.th)
+                        else:
+                            self.preroll.append(a)
+                        continue
+                    u.frames.append(a)
+                    u.probs.append(p)
+                    onset = not speech and p >= self.th
+                    if p < self.neg_th or not (speech or onset):
+                        silence += 1
+                    else:
+                        silence, speech = 0, speech + 1
+                    done = discard = None
+                    forced = False
+                    if onset and len(u.frames) > self.lead_max:
+                        cut = len(u.frames) - 1 - self.preroll.maxlen
+                        self.current = self._new(u.start + cut, u.frames[cut:], u.probs[cut:])
+                        done = (u, cut)
+                    elif speech and silence >= self.silence_frames:
+                        keep = len(u.frames) - silence + min(silence, 6)
+                        self.current = None if self.gate else self._new(u.start + keep, u.frames[keep:],
+                                                                         u.probs[keep:])
+                        if speech >= self.min_frames or not self.gate:
+                            done = (u, keep)
+                        else:
+                            discard = u.uid
+                        speech = 0
+                    elif len(u.frames) >= self.max_frames:
+                        tail = u.probs[-self.split_window:]
+                        cut = len(u.frames) - len(tail) + int(np.argmin(tail)) + 1
+                        self.current = self._new(u.start + cut, u.frames[cut:], u.probs[cut:])
+                        done = (u, cut)
+                        forced = True
+                        speech = len(self.current.frames) if speech else 0
+                if done:
+                    u, n = done
+                    peak = u.peak(n)
+                    dlog(f"line {u.uid} {n * self.frame / SR:.1f}s vad peak {peak:.2f}")
+                    if peak < self.min_peak:
+                        self.on_final(u.uid, None, 0, 0, False)
+                    else:
+                        self.on_final(u.uid, u.audio(n), u.start, u.start + n, forced)
+                elif discard is not None:
+                    self.on_final(discard, None, 0, 0, False)
+
+    def stop(self):
+        if self.proc:
+            self.proc.terminate()
+
+
+def _chars(text):
+    return len(re.sub(r"[\W_]+", "", text))
+
+
+def _pieces(r):
+    if r.timestamp_kind == "none":
+        return None
+    p = [(w.t0_ms / 1000, w.t1_ms / 1000, _chars(w.text)) for w in (r.words or r.segments) if w.t1_ms > w.t0_ms]
+    return p if len(p) > 1 else None
+
+
+def _shift(pieces, by, after=0.0):
+    return [(a + by, b + by, n) if a >= after else (a, b, n) for a, b, n in pieces]
+
+
+class Transcriber(threading.Thread):
+    """partials: re-transcribe the in-progress line every partial_interval_ms. Without them,
+    run() returns once the capture has ended and every line is done."""
+
+    def __init__(self, cfg, session, stt_lock, capture, sink, translator, partials=True):
+        super().__init__(daemon=True)
+        self.side = capture.channel
+        self.tag = "" if self.side < 0 else "LR"[self.side] + " "
+        s = cfg["stt"]
+        self.lang = s["models"][s["model"]].get("language") or None
+        self.run_opts = s["models"][s["model"]].get("run", {})
+        self.interval = s["partial_interval_ms"] / 1000
+        self.drop = set(s.get("drop", []))
+        ln = cfg["lines"]
+        self.drop_re = re.compile(ln["drop_regex"]) if ln["drop_regex"] else None
+        self.promote_after = ln["promote_after_s"]
+        self.merge_gap = ln["merge_gap_s"]
+        self.merge_max = ln["merge_max_s"]
+        self.sentence_end = tuple(ln["sentence_end"])
+        self.short_chars = ln["short_line_chars"]
+        self.keep_promoted = ln["keep_promoted"]
+        # uid -> (text, lang, frames) of the last partial shown as a promoted (non-draft) line.
+        self.promoted = {}
+        self.open_endings = tuple(ln["open_translation_endings"])
+        self.fs = capture.frame / SR
+        # Last shown line: uid, audio, text, start/end (s), open (its translation trails off).
+        # Candidate for joining with the next.
+        self.prev = None
+        self.session = session
+        self.stt_lock = stt_lock
+        self.capture = capture
+        self.sink = sink
+        self.translator = translator
+        self.partials = partials
+        # (uid, audio, start, end, forced) tuples; None once the capture has ended.
+        self.finals = queue.Queue()
+        self.min_partial_frames = int(0.5 * SR / capture.frame)
+
+    def _short(self, text):
+        return _chars(text) <= self.short_chars
+
+    def _continues(self, start_s, dur_s, text):
+        p = self.prev
+        if not (p and self.merge_gap > 0 and start_s - p["end"] <= self.merge_gap
+                and len(p["audio"]) / SR + dur_s <= self.merge_max):
+            return False
+        return (not p["text"].endswith(self.sentence_end) or p["open"] or p["forced"]
+                or self._short(p["text"]) or self._short(text))
+
+    def translated(self, uid, text, out):
+        p = self.prev
+        if p and p["uid"] == uid and p["text"] == text:
+            p["open"] = out.rstrip().endswith(self.open_endings)
+
+    def run(self):
+        last_partial = (None, 0, 0.0)
+        while True:
+            try:
+                item = self.finals.get(timeout=0.03) if self.partials else self.finals.get()
+            except queue.Empty:
+                snap = self.capture.snapshot()
+                if not snap:
+                    continue
+                uid, n, u = snap
+                puid, pn, pt = last_partial
+                if n < self.min_partial_frames or u.peak(n) < self.capture.min_peak or (uid == puid and (n == pn or time.monotonic() - pt < self.interval)):
+                    continue
+                last_partial = (uid, n, time.monotonic())
+                text, lang, _ = self._run(u.audio(n))
+                dur = n * self.fs
+                draft = dur < self.promote_after or self._continues(u.start * self.fs, dur, text)
+                if self.finals.empty() and text:
+                    dlog(f"{self.tag}partial {uid} {'draft' if draft else 'shown'} {dur:.1f}s: {text}")
+                    self.sink.source(self.side, uid, text, lang, False, draft)
+                    if not draft:
+                        self.promoted[uid] = (text, lang, n)
+                        self.translator.partial(uid, text, lang)
+                continue
+            if item is None:
+                return
+            self._final(*item)
+
+    def _final(self, uid, audio, start, end, forced):
+        kept = self.promoted.pop(uid, None) if self.keep_promoted else None
+        if kept and audio is not None and kept[2] * self.capture.frame > len(audio):
+            # A forced split moved the end of what was shown into the next line.
+            kept = None
+        text, lang, pieces = self._run(audio) if audio is not None else ("", "", None)
+        if kept and (not text or _chars(text) < _chars(kept[0]) * 0.8 - 2):
+            # Already on screen, and decoding the whole utterance at once lost part of it
+            # (typically a quiet start before louder speech): keep what was shown and only
+            # transcribe the audio that came after it.
+            rest = audio[kept[2] * self.capture.frame:] if audio is not None else ()
+            rtext = self._run(rest)[0] if len(rest) >= 0.3 * SR else ""
+            dlog(f"final {uid} lost shown text, was {kept[0]!r}, got {text!r}, rest {rtext!r}")
+            text, lang, pieces = kept[0] + rtext, kept[1], None
+        if not text:
+            dlog(f"drop {uid}")
+            self.sink.drop(uid)
+            return
+        if audio is None:
+            self.sink.source(self.side, uid, text, lang, True, False)
+            self.translator.final(uid, text, lang)
+            return
+        start_s, end_s = start * self.fs, end * self.fs
+        line_start = start_s
+        if not kept and self._continues(start_s, len(audio) / SR, text):
+            # Re-transcribing the joined audio fixes words split at the cut, but the model
+            # sometimes invents an ending for it; fall back to gluing the halves if it grew.
+            p = self.prev
+            gap = np.zeros(int(min(start_s - p["end"], 0.3) * SR), np.float32)
+            joined = np.concatenate([p["audio"], gap, audio])
+            glued = p["text"] + text
+            jtext, _, jpieces = self._run(joined)
+            self.sink.drop(uid)
+            # Where this line's audio starts, in the joined audio and in real time.
+            at, real = (len(p["audio"]) + len(gap)) / SR, start_s - p["start"]
+            uid, audio, line_start = p["uid"], joined, p["start"]
+            tail = lambda t: re.sub(r"[\W_]+", "", t)[-3:]
+            # Shorter usually means an invented ending got fixed, but not if it shrank so much
+            # that one of the halves (often a quiet one) went missing.
+            ok = jtext and _chars(jtext) >= _chars(glued) * 0.8 - 2 and (
+                len(jtext) <= len(glued) + 2
+                or (tail(jtext) == tail(text) and len(jtext) - len(p["text"]) <= len(text) * 1.5 + 3))
+            dlog(f"join {uid}: joined {jtext!r} {'accepted' if ok else 'rejected, glued'} {glued!r}")
+            if ok:
+                text, pieces = jtext, jpieces and _shift(jpieces, real - at, at)
+            else:
+                text = glued
+                pieces = p["pieces"] and pieces and p["pieces"] + _shift(pieces, real)
+        # A forced split (max_segment_s) cuts mid-speech, and the STT tends to invent a
+        # sentence end for it, so it's always joinable.
+        self.prev = {"uid": uid, "audio": audio, "text": text, "start": line_start, "end": end_s,
+                     "open": False, "forced": forced, "pieces": pieces}
+        at = "" if self.capture.realtime else f"{int(line_start // 60)}:{line_start % 60:04.1f} "
+        log(f"{at}{self.tag}[{lang}] {text}")
+        self.sink.timing(uid, line_start, end_s, pieces)
+        self.sink.source(self.side, uid, text, lang, True, False)
+        self.translator.final(uid, text, lang)
+
+    def _run(self, audio):
+        try:
+            with self.stt_lock:
+                r = self.session.run(audio, language=self.lang, **self.run_opts)
+        except tc.TranscribeError as e:
+            log("stt failed:", e)
+            return "", "", None
+        text = r.text.strip()
+        if text in self.drop or (self.drop_re and self.drop_re.fullmatch(text)):
+            text = ""
+        return text, r.language or self.lang or "", _pieces(r)
+
+
+class LlamaServer:
+    def __init__(self, cfg, model):
+        srv = cfg["translate"]["server"]
+        self.port = srv["port"]
+        if self.healthy():
+            log(f"reusing llama-server already on :{self.port}")
+            self.proc = None
+            return
+        cmd = [str(ROOT / "vendor/llama.cpp/build/bin/llama-server"),
+               "-m", str(ROOT / model["file"]), "--host", "127.0.0.1", "--port", str(self.port),
+               "--device", srv["device"], "-ngl", str(srv["gpu_layers"]), "-c", str(srv["ctx"]),
+               "-np", "1", *srv.get("extra_args", [])]
+        self.logf = open(ROOT / "llama-server.log", "w")
+        self.proc = subprocess.Popen(cmd, stdout=self.logf, stderr=subprocess.STDOUT)
+        log("starting llama-server (log: llama-server.log)")
+        try:
+            while not self.healthy():
+                if self.proc.poll() is not None:
+                    sys.exit("llama-server exited, see llama-server.log")
+                time.sleep(0.5)
+        except BaseException:
+            self.proc.terminate()
+            raise
+        log("llama-server ready")
+
+    def healthy(self):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=1) as r:
+                return r.status == 200
+        except OSError:
+            return False
+
+    def stop(self):
+        if self.proc:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+
+
+class Translator(threading.Thread):
+    def __init__(self, cfg, port, sink):
+        super().__init__(daemon=True)
+        t = cfg["translate"]
+        self.m = t["models"][t["model"]]
+        self.do_partial = t["partial"]
+        self.skip = set(t["skip_languages"])
+        self.history = collections.deque(maxlen=t["context_lines"])
+        self.strip_quotes = self.m.get("strip_quotes", t["strip_quotes"])
+        self.strip_notes = self.m.get("strip_notes", t["strip_notes"])
+        self.port = port
+        self.sink = sink
+        self.cv = threading.Condition()
+        self.finals = collections.deque()
+        self.pending_partial = None
+        self.last_partial_text = None
+        self.busy = False
+        self.done_uids = set()
+        self.on_final_translation = lambda uid, text, out: None
+
+    def final(self, uid, text, lang):
+        with self.cv:
+            self.finals.append((uid, text, lang))
+            self.done_uids.add(uid)
+            self.cv.notify_all()
+
+    def partial(self, uid, text, lang):
+        if not self.do_partial:
+            return
+        with self.cv:
+            self.pending_partial = (uid, text, lang)
+            self.cv.notify_all()
+
+    def wait_idle(self):
+        """Block until every final handed over so far is translated."""
+        with self.cv:
+            self.cv.wait_for(lambda: not self.finals and not self.busy)
+
+    def run(self):
+        while True:
+            with self.cv:
+                while not self.finals and not self.pending_partial:
+                    self.cv.wait()
+                if self.finals:
+                    job, is_final = self.finals.popleft(), True
+                else:
+                    job, is_final = self.pending_partial, False
+                    self.pending_partial = None
+                    if job[0] in self.done_uids or job[1] == self.last_partial_text:
+                        continue
+                self.busy = True
+            try:
+                self._job(*job, is_final)
+            finally:
+                with self.cv:
+                    self.busy = False
+                    self.cv.notify_all()
+
+    def _job(self, uid, text, lang, is_final):
+        if is_final:
+            self.history = collections.deque((h for h in self.history if h[0] != uid),
+                                             maxlen=self.history.maxlen)
+        if lang in self.skip:
+            if is_final:
+                self.sink.translation(uid, "", True)
+            return
+        if not is_final:
+            self.last_partial_text = text
+        abort = None if is_final else (lambda: bool(self.finals))
+        try:
+            out = self._translate(text, abort)
+        except OSError as e:
+            log("translation failed:", e)
+            return
+        if out is None:
+            return
+        if not is_final:
+            self.sink.translation(uid, out, False)
+        else:
+            log(f"  -> {out}")
+            if out:
+                self.history.append((uid, text, out))
+            self.sink.translation(uid, out, True)
+            self.on_final_translation(uid, text, out)
+
+    QUOTES = {'"': '"', "“": "”", "'": "'", "‘": "’", "「": "」", "『": "』"}
+    NOTE = re.compile(r"\s*\*?[(（\[［][^()（）\[\]［］]*[)）\]］]\*?")
+
+    def _clean(self, out):
+        out = out.strip()
+        if self.strip_notes:
+            out = self.NOTE.sub("", out).strip()
+        if self.strip_quotes and len(out) > 1:
+            close = self.QUOTES.get(out[0])
+            # Only when the quotes wrap the whole line, not quoted words inside it.
+            if close and out.endswith(close) and (out[0] != "'" or out.count("'") == 2):
+                out = out[1:-1].strip()
+        return out
+
+    def translate(self, text, history, after=()):
+        """One-off translation with explicit context: history is (uid, source, translation)
+        before the line, after the source lines that follow it (system-prompt models only)."""
+        return self._translate(text, None, history, after)
+
+    def _translate(self, text, abort, history=None, after=()):
+        """Returns None if aborted."""
+        history = self.history if history is None else history
+        sampling = dict(self.m.get("sampling", {}))
+        if self.m["style"] == "vntl":
+            prompt = "".join(
+                f"<|start_header_id|>Japanese<|end_header_id|>\n\n{ja}<|eot_id|>"
+                f"<|start_header_id|>English<|end_header_id|>\n\n{en}<|eot_id|>"
+                for _, ja, en in history)
+            prompt += (f"<|start_header_id|>Japanese<|end_header_id|>\n\n{text}<|eot_id|>"
+                       "<|start_header_id|>English<|end_header_id|>\n\n")
+            path = "/completion"
+            body = {"prompt": prompt, "n_predict": 200, "stop": ["<|eot_id|>"], **sampling}
+            pick = lambda d: d.get("content", "")
+        else:
+            fmt = self.m.get("prompt", "{text}")
+            system = self.m.get("system")
+            if system and after:
+                system += ("\n\nFor context only, these are the lines spoken right after the one you "
+                           "translate next. Never translate or mention them:\n" + "\n".join(after))
+            msgs = [{"role": "system", "content": system}] if system else []
+            for _, src, en in history:
+                msgs += [{"role": "user", "content": fmt.format(text=src)}, {"role": "assistant", "content": en}]
+            msgs.append({"role": "user", "content": fmt.format(text=text)})
+            path = "/v1/chat/completions"
+            # Some models append translator's notes after a blank line.
+            body = {"messages": msgs, "max_tokens": 200, "stop": ["\n\n"], **sampling,
+                    **self.m.get("request", {})}
+            pick = lambda d: (d.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
+        body.update(stream=True, cache_prompt=True)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            conn.request("POST", path, json.dumps(body), {"Content-Type": "application/json"})
+            resp = conn.getresponse()
+            out = ""
+            for line in resp:
+                if abort and abort():
+                    return None
+                line = line.strip()
+                if not line.startswith(b"data: ") or line == b"data: [DONE]":
+                    continue
+                out += pick(json.loads(line[6:]))
+            return self._clean(out)
+        finally:
+            conn.close()
+
+
+class NoTranslator:
+    skip = ()
+
+    def final(self, *a):
+        pass
+
+    def partial(self, *a):
+        pass
+
+    def wait_idle(self):
+        pass
+
+
+class Pipeline:
+    """Loads the models and wires captures -> transcribers -> translator into sink.
+    live: realtime capture with partials; otherwise wait() returns once the input file is done."""
+
+    def __init__(self, cfg, sink, live=True):
+        stt = cfg["stt"]
+        models = stt["models"]
+        vad_model = tc.Model(ROOT / models[cfg["vad"]["model"]]["file"], backend="cpu")
+        log(f"loading STT model {stt['model']}")
+        stt_model = tc.Model(ROOT / models[stt["model"]]["file"], backend=stt["backend"],
+                             device=pick_device(stt["device"]))
+        self.server = None
+        self.captures = []
+        self.transcribers = []
+        try:
+            if cfg["translate"]["enabled"]:
+                tm = cfg["translate"]["models"][cfg["translate"]["model"]]
+                log(f"translator {cfg['translate']['model']}")
+                self.server = LlamaServer(cfg, tm)
+                self.translator = Translator(cfg, self.server.port, sink)
+                self.translator.start()
+            else:
+                self.translator = NoTranslator()
+            session, stt_lock, uids = stt_model.session(), threading.Lock(), itertools.count()
+            for channel in (0, 1) if cfg["audio"].get("split_channels") else (-1,):
+                capture = Capture(cfg, vad_model, uids, channel, realtime=live)
+                t = Transcriber(cfg, session, stt_lock, capture, sink, self.translator, partials=live)
+                capture.on_final = lambda *final, q=t.finals: q.put(final)
+                capture.on_end = lambda q=t.finals: q.put(None)
+                self.captures.append(capture)
+                self.transcribers.append(t)
+            self.translator.on_final_translation = lambda *a: [t.translated(*a) for t in self.transcribers]
+        except BaseException:
+            self.stop()
+            raise
+
+    def start(self):
+        for t in self.transcribers:
+            t.start()
+        for c in self.captures:
+            c.start()
+
+    def wait(self):
+        for t in self.transcribers:
+            t.join()
+        self.translator.wait_idle()
+
+    def stop(self):
+        for c in self.captures:
+            c.stop()
+        if self.server:
+            self.server.stop()
