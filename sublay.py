@@ -26,29 +26,52 @@ def single_instance():
 
 def main():
     pre = argparse.ArgumentParser(add_help=False)
-    pre.add_argument("-p", "--profile", help="merge profiles/PROFILE.toml over config.toml")
+    pre.add_argument("-p", "--profile")
     cfg = config.load(pre.parse_known_args()[0].profile)
-    ap = argparse.ArgumentParser(parents=[pre])
-    ap.add_argument("--stt", help=f"one of {list(k for k in cfg['stt']['models'] if k != cfg['vad']['model'])}")
-    ap.add_argument("--translator", help=f"one of {list(cfg['translate']['models'])}")
-    ap.add_argument("--no-translate", action="store_true")
-    ap.add_argument("--no-partial", action="store_true", help="don't translate in-progress lines")
-    media = ap.add_mutually_exclusive_group()
-    media.add_argument("--file", help="play a media file through the pipeline instead of system audio")
-    media.add_argument("--subs", metavar="MEDIA", help="write MEDIA.LANG.ass (or --format) next to MEDIA, or to -o")
-    media.add_argument("--embed", metavar="MEDIA", help="copy MEDIA with subtitle tracks added")
-    media.add_argument("--burn", metavar="MEDIA", help="re-encode MEDIA's video with subtitles rendered in")
-    media.add_argument("--fetch", nargs="*", metavar="KEY",
-                       help="download the selected VAD/STT/translator models, the given model keys, or all")
-    ap.add_argument("-o", "--output", help="output path for --subs/--embed/--burn")
-    ap.add_argument("--track", choices=["translation", "source", "combined", "all"],
-                    help="what --subs writes, --embed adds and --burn renders (all: every track); default from config")
-    ap.add_argument("--format", choices=["ass", "srt", "vtt"],
-                    help="--subs file format; default from config, else -o's extension, else ass")
-    ap.add_argument("--split", action="store_true", help="transcribe left and right channels separately")
-    ap.add_argument("-v", "--verbose", action="store_true", help="show native logs")
-    ap.add_argument("--debug", action="store_true", help="log partials, drops and join decisions")
+    ap = argparse.ArgumentParser(description="Live or offline subtitles and translation, fully local.")
+
+    shared = ap.add_argument_group("shared options")
+    shared.add_argument("-p", "--profile", help="merge profiles/PROFILE.toml over config.toml")
+    shared.add_argument("--stt", help=f"one of {list(k for k in cfg['stt']['models'] if k != cfg['vad']['model'])}")
+    shared.add_argument("--translator", help=f"one of {list(cfg['translate']['models'])}")
+    shared.add_argument("--no-translate", action="store_true")
+    shared.add_argument("--split", action="store_true", help="transcribe left and right channels separately")
+    shared.add_argument("-v", "--verbose", action="store_true", help="show native logs")
+    shared.add_argument("--debug", action="store_true", help="log partials, drops and join decisions")
+
+    modes = ap.add_argument_group("modes")
+    mode = modes.add_mutually_exclusive_group()
+    mode.add_argument("--live", action="store_true", help="live subtitles of system audio in an overlay (default)")
+    mode.add_argument("--subs", metavar="MEDIA", help="subtitle a media file offline (see --subs-mode)")
+    mode.add_argument("--fetch", nargs="*", metavar="KEY",
+                      help="download the selected VAD/STT/translator models, the given model keys, or all")
+
+    live = ap.add_argument_group("live overlay options")
+    live.add_argument("--live-file", metavar="MEDIA", help="play a media file through the overlay instead of system audio")
+    live.add_argument("--live-no-partial", action="store_true", help="don't translate in-progress lines")
+
+    subs = ap.add_argument_group("--subs options")
+    subs.add_argument("--subs-mode", choices=["file", "embed", "burn"],
+                      help="file: write subtitle files next to MEDIA (default); embed: copy MEDIA with "
+                           "subtitle tracks added; burn: re-encode MEDIA's video with subtitles rendered in")
+    subs.add_argument("-o", "--subs-output", metavar="PATH",
+                      help="output path; default MEDIA.LANG.FORMAT, MEDIA.subbed.EXT or MEDIA.burned.EXT")
+    subs.add_argument("--subs-track", choices=["translation", "source", "combined", "all"],
+                      help="what to write, embed or burn (all: every track, not for burn); default from config")
+    subs.add_argument("--subs-format", choices=["ass", "srt", "vtt"],
+                      help="file format for --subs-mode file; default from config, else -o's extension, else ass")
     args = ap.parse_args()
+
+    def used(prefix):
+        return [k for k, v in vars(args).items() if k.startswith(prefix) and v not in (None, False)]
+
+    if args.subs is None and used("subs_"):
+        ap.error("--subs-* options need --subs")
+    if (args.subs is not None or args.fetch is not None) and used("live_"):
+        ap.error("--live-* options need --live (or no mode)")
+    if args.subs_format and args.subs_mode not in (None, "file"):
+        ap.error("--subs-format only applies to --subs-mode file")
+
     lock = single_instance()  # held until exit
     core.DEBUG = args.debug
     if args.stt:
@@ -57,22 +80,21 @@ def main():
         cfg["translate"]["model"] = args.translator
     if args.no_translate:
         cfg["translate"]["enabled"] = False
-    if args.file:
-        cfg["audio"]["file"] = args.file
-    if args.no_partial:
-        cfg["translate"]["partial"] = False
     if args.split:
         cfg["audio"]["split_channels"] = True
+    if args.live_file:
+        cfg["audio"]["file"] = args.live_file
+    if args.live_no_partial:
+        cfg["translate"]["partial"] = False
 
     if args.fetch is not None:
         from modules.fetch import fetch
         fetch(cfg, args.fetch)
         return
     core.load_tc(args.verbose)
-    mode = next((m for m in ("subs", "embed", "burn") if getattr(args, m)), None)
-    if mode:
+    if args.subs is not None:
         from modules import subtitles
-        subtitles.run(cfg, mode, getattr(args, mode), args.output, args.track, args.format)
+        subtitles.run(cfg, args.subs_mode or "file", args.subs, args.subs_output, args.subs_track, args.subs_format)
     else:
         from modules import overlay
         overlay.run(cfg)

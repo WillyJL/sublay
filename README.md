@@ -28,14 +28,14 @@ uv sync --python /usr/bin/python3.12
 ## Usage
 
 ```sh
-./sublay.py                            # Ctrl+C to quit
+./sublay.py                            # live overlay (same as --live); Ctrl+C to quit
 ./sublay.py -p ja --translator vntl
-./sublay.py --file clip.mkv            # feed a media file instead of system audio
+./sublay.py --live-file clip.mkv       # feed a media file instead of system audio
 ./sublay.py --split                    # left and right channels as separate speakers
-./sublay.py --no-partial               # only translate finished lines
+./sublay.py --live-no-partial          # only translate finished lines
 ./sublay.py --debug                    # log partials, drops and join decisions
 ./sublay.py -p ja                      # merge profiles/ja.toml over config.toml (ja, ru, zh)
-./profiles/ja.toml --file clip.mkv     # same as ./sublay.py -p ja --file clip.mkv
+./profiles/ja.toml --subs clip.mkv     # same as ./sublay.py -p ja --subs clip.mkv
 ```
 
 ### Subtitling files
@@ -44,18 +44,18 @@ These run as fast as the GPU allows, with no overlay. After transcribing, every 
 retranslated knowing the lines that follow it.
 
 ```sh
-./sublay.py --subs clip.mkv                    # clip.eng.ass with the translation
-./sublay.py --subs clip.mkv --format vtt       # clip.eng.vtt (also srt), e.g. for web players
-./sublay.py --subs clip.mkv -o out.srt         # SRT, picked from the extension
-./sublay.py --subs clip.mkv --track all        # clip.eng.ass, clip.combined.ass, clip.jpn.ass
-./sublay.py --embed clip.mkv --track all       # clip.subbed.mkv with all three tracks added
-./sublay.py --burn clip.mp4 --track combined   # clip.burned.mp4, source above its translation
+./sublay.py --subs clip.mkv                         # clip.eng.ass with the translation
+./sublay.py --subs clip.mkv --subs-format vtt       # clip.eng.vtt (also srt), e.g. for web players
+./sublay.py --subs clip.mkv -o out.srt              # SRT, picked from the extension
+./sublay.py --subs clip.mkv --subs-track all        # clip.eng.ass, clip.combined.ass, clip.jpn.ass
+./sublay.py --subs clip.mkv --subs-mode embed --subs-track all  # clip.subbed.mkv, all tracks added
+./sublay.py --subs clip.mp4 --subs-mode burn --subs-track combined  # clip.burned.mp4
 ```
 
-`--track` picks `translation` (default), `source`, `combined` (source above translation, styled
-like the overlay) or, except for `--burn`, `all`. Embedding into MP4/MOV/WebM leaves out the
-combined track and the styling, since their subtitle codecs can't carry it. Burning re-encodes the video with the source's codec
-and pixel format, using VAAPI/NVENC when that works, at the lowest quality setting that still
+`--subs-track` picks `translation` (default), `source`, `combined` (source above translation,
+styled like the overlay) or, except for burning, `all`. Embedding into MP4/MOV/WebM leaves out
+the combined track and the styling, since their subtitle codecs can't carry it. Burning
+re-encodes the video with the source's codec and pixel format, using VAAPI/NVENC when that works, at the lowest quality setting that still
 measures as visually the same as the source (VMAF 95 over a few samples), and copies the audio
 as-is.
 Defaults are under `[subtitles]` in `config.toml`.

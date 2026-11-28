@@ -550,7 +550,7 @@ def run(cfg, mode, media, output, track, fmt=None):
     track = track or s["track"]
     info = probe(media)
     v = video_stream(info)
-    if mode == "subs":
+    if mode == "file":
         fmt = fmt or s["format"]
         given = Path(output).suffix.lower().lstrip(".") if output else ""
         if not fmt:
@@ -575,7 +575,7 @@ def run(cfg, mode, media, output, track, fmt=None):
             tracks = ("source",)
     else:
         if track == "all":
-            raise SystemExit("--track all only works with --subs")
+            raise SystemExit("--subs-track all doesn't work with --subs-mode burn")
         if not v:
             raise SystemExit(f"{media} has no video to burn subtitles into")
         out = Path(output) if output else media.with_name(f"{media.stem}.burned{media.suffix}")
@@ -607,9 +607,9 @@ def run(cfg, mode, media, output, track, fmt=None):
              "combined": (tr_code, f"{tr_name} + {src_name}")}
     size = (v["width"], v["height"]) if v else (1920, 1080)
 
-    if mode == "subs":
+    if mode == "file":
         # Named like video.eng.ass / video.jpn.ass / video.combined.ass, which media servers
-        # match to the video by language. -o names the file as-is when there's only one, and
+        # match to the video by language. An output path names the file as-is when there's only one, and
         # otherwise lends its extension, even if it doesn't match the format.
         if "source" in tracks and "translation" in tracks and src_code == tr_code:
             log(f"source is already {tr_name}, so it's the same as the translation; skipping it")
