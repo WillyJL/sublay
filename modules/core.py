@@ -211,10 +211,17 @@ class Capture(threading.Thread):
                     elif len(u.frames) >= self.max_frames:
                         tail = u.probs[-self.split_window:]
                         cut = len(u.frames) - len(tail) + int(np.argmin(tail)) + 1
-                        self.current = self._new(u.start + cut, u.frames[cut:], u.probs[cut:])
+                        rest = len(u.frames) - cut
+                        # The cut often lands in a pause, part of which went to the line before.
+                        silence = min(silence, rest)
+                        speech = rest - silence if speech else 0
+                        if self.gate and not speech:
+                            self.current = None
+                            self.preroll.extend(u.frames[cut:])
+                        else:
+                            self.current = self._new(u.start + cut, u.frames[cut:], u.probs[cut:])
                         done = (u, cut)
                         forced = True
-                        speech = len(self.current.frames) if speech else 0
                 if done:
                     u, n = done
                     peak = u.peak(n)
