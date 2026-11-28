@@ -35,7 +35,7 @@ def main():
     ap.add_argument("--no-partial", action="store_true", help="don't translate in-progress lines")
     media = ap.add_mutually_exclusive_group()
     media.add_argument("--file", help="play a media file through the pipeline instead of system audio")
-    media.add_argument("--subs", metavar="MEDIA", help="write MEDIA.LANG.ass next to MEDIA (or -o, .srt for SRT)")
+    media.add_argument("--subs", metavar="MEDIA", help="write MEDIA.LANG.ass (or --format) next to MEDIA, or to -o")
     media.add_argument("--embed", metavar="MEDIA", help="copy MEDIA with subtitle tracks added")
     media.add_argument("--burn", metavar="MEDIA", help="re-encode MEDIA's video with subtitles rendered in")
     media.add_argument("--fetch", nargs="*", metavar="KEY",
@@ -43,6 +43,8 @@ def main():
     ap.add_argument("-o", "--output", help="output path for --subs/--embed/--burn")
     ap.add_argument("--track", choices=["translation", "source", "combined", "all"],
                     help="what --subs writes, --embed adds and --burn renders (all: every track); default from config")
+    ap.add_argument("--format", choices=["ass", "srt", "vtt"],
+                    help="--subs file format; default from config, else -o's extension, else ass")
     ap.add_argument("--split", action="store_true", help="transcribe left and right channels separately")
     ap.add_argument("-v", "--verbose", action="store_true", help="show native logs")
     ap.add_argument("--debug", action="store_true", help="log partials, drops and join decisions")
@@ -70,7 +72,7 @@ def main():
     mode = next((m for m in ("subs", "embed", "burn") if getattr(args, m)), None)
     if mode:
         from modules import subtitles
-        subtitles.run(cfg, mode, getattr(args, mode), args.output, args.track)
+        subtitles.run(cfg, mode, getattr(args, mode), args.output, args.track, args.format)
     else:
         from modules import overlay
         overlay.run(cfg)

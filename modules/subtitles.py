@@ -15,6 +15,7 @@ from . import core
 from .core import _wide, log
 
 TRACKS = ("translation", "combined", "source")
+FORMATS = ("ass", "srt", "vtt")
 
 # ISO 639-1 as the STT reports it -> (ISO 639-2/T for file names and track metadata, name for titles).
 LANGS = {
@@ -254,6 +255,19 @@ def write_srt(path, cues, track):
     for i, c in enumerate(cues, 1):
         text = {"source": c.src, "translation": c.tr}.get(track) or (c.tr if c.tr == c.src else f"{c.src}\n{c.tr}")
         out += [str(i), f"{_srt_time(c.start)} --> {_srt_time(c.end)}", text, ""]
+    Path(path).write_text("\n".join(out), encoding="utf-8")
+
+
+def _vtt_time(t):
+    return _srt_time(t).replace(",", ".")
+
+
+def write_vtt(path, cues, track):
+    out = ["WEBVTT", ""]
+    for c in cues:
+        text = {"source": c.src, "translation": c.tr}.get(track) or (c.tr if c.tr == c.src else f"{c.src}\n{c.tr}")
+        text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        out += [f"{_vtt_time(c.start)} --> {_vtt_time(c.end)}", text, ""]
     Path(path).write_text("\n".join(out), encoding="utf-8")
 
 
@@ -527,7 +541,7 @@ def _lang(code):
     return LANGS.get(code, ("und", code.upper() if code else "Original"))
 
 
-def run(cfg, mode, media, output, track):
+def run(cfg, mode, media, output, track, fmt=None):
     media = Path(media)
     if not media.is_file():
         raise SystemExit(f"no such file: {media}")
@@ -537,7 +551,13 @@ def run(cfg, mode, media, output, track):
     info = probe(media)
     v = video_stream(info)
     if mode == "subs":
-        out = Path(output) if output else media.with_suffix(".ass")
+        fmt = fmt or s["format"]
+        given = Path(output).suffix.lower().lstrip(".") if output else ""
+        if not fmt:
+            fmt = given if given in FORMATS else "ass"
+        if given and given != fmt:
+            log(f"warning: writing {fmt.upper()} into {output} as asked, despite its extension")
+        out = Path(output) if output else media.with_suffix(f".{fmt}")
         tracks = TRACKS if track == "all" else (track,)
         if not translating:
             tracks = ("source",)
@@ -589,20 +609,21 @@ def run(cfg, mode, media, output, track):
 
     if mode == "subs":
         # Named like video.eng.ass / video.jpn.ass / video.combined.ass, which media servers
-        # match to the video by language. -o names the file as-is when there's only one.
+        # match to the video by language. -o names the file as-is when there's only one, and
+        # otherwise lends its extension, even if it doesn't match the format.
         if "source" in tracks and "translation" in tracks and src_code == tr_code:
             log(f"source is already {tr_name}, so it's the same as the translation; skipping it")
             tracks = tuple(t for t in tracks if t != "source")
         base = Path(output).with_suffix("") if output else media.with_suffix("")
-        ext = Path(output).suffix if output else ".ass"
+        ext = output and Path(output).suffix or f".{fmt}"
         files = {t: Path(output) if output and track != "all" else
                  base.with_name(f"{base.name}.{'combined' if t == 'combined' else langs[t][0]}{ext}")
                  for t in tracks}
         for t, path in files.items():
-            if path.suffix.lower() == ".srt":
-                write_srt(path, cues, t)
-            else:
+            if fmt == "ass":
                 write_ass(path, cues, t, cfg, size, langs[t][1])
+            else:
+                (write_srt if fmt == "srt" else write_vtt)(path, cues, t)
             log(f"wrote {path}")
         return
     with tempfile.TemporaryDirectory(prefix="sublay-") as tmp:

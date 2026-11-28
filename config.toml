@@ -155,6 +155,8 @@ request = { chat_template_kwargs = { enable_thinking = false } }
 # (source above its translation), or for --subs/--embed "all" (three files/tracks). MP4/MOV/WebM
 # subtitles can't be styled, so embedding there leaves out the combined track.
 track = "translation"
+# --subs file format: "ass" (styled), "srt" or "vtt". "" = from -o's extension, else ass.
+format = ""
 # Only used to tag tracks; the translation prompts decide the actual language.
 translation_language = "en"
 # Lines longer than this (seconds, or characters with CJK counting double) are split into
