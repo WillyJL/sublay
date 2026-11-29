@@ -3,3 +3,4 @@ vendor/
 models/
 llama-server.log
 __pycache__/
+*.xpi

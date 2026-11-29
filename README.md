@@ -63,3 +63,23 @@ Defaults are under `[subtitles]` in `config.toml`.
 Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in
 `profiles/` override just the parts that differ;
 `./sublay.py -p NAME --fetch` fetches a profile's models.
+
+### Browser extension
+
+`extension/` is a Firefox add-on: right-click an image → *Translate image* sends it to the
+running live instance and swaps the translation into the page, at the same size. The menu
+then toggles between *Show original image* and *Show translated image*; hovering the image
+shows the translated text. It only works while `./sublay.py --live` runs, which serves it on
+`127.0.0.1:8738` (`[image] port`; the add-on's preferences take the same port and show whether
+sublay answers).
+
+The add-on isn't signed. To try it until the browser restarts, open `about:debugging` → This
+Firefox → Load Temporary Add-on… and pick `extension/manifest.json`. To keep it installed, set
+`xpinstall.signatures.required` to `false` in `about:config` (Developer Edition and
+Nightly allow this; release Firefox doesn't), then
+
+```sh
+(cd extension && zip -r ../sublay.xpi .)
+```
+
+and install `sublay.xpi` from `about:addons` → ⚙ → Install Add-on From File…
