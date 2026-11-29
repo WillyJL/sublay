@@ -708,6 +708,14 @@ class Translator(threading.Thread):
             self.on_final_translation(uid, text, out)
 
     QUOTES = {'"': '"', "“": "”", "'": "'", "‘": "’", "「": "」", "『": "』"}
+    SOUND = re.compile(r"\s*\*[^*]+\*[.,!?…~]*")
+
+    @classmethod
+    def _as_context(cls, en):
+        """A translation as the model sees it when translating the lines after it: without the
+        sounds in asterisks, or one invented sound at the end of a line becomes the pattern for
+        every line after. A line that's only sounds keeps them, as the example for those."""
+        return cls.SOUND.sub("", en).strip() or en
     NOTE = re.compile(r"\s*\*?[(（\[［][^()（）\[\]［］]*[)）\]］]\*?")
     STARRED = re.compile(r"\*([^*]+)\*([.,!?…~]*)")
     # Turn up in sentences but not in a sound or action (*knock knock*, *sighs*).
@@ -743,7 +751,7 @@ class Translator(threading.Thread):
         if self.m["style"] == "vntl":
             prompt = "".join(
                 f"<|start_header_id|>Japanese<|end_header_id|>\n\n{ja}<|eot_id|>"
-                f"<|start_header_id|>English<|end_header_id|>\n\n{en}<|eot_id|>"
+                f"<|start_header_id|>English<|end_header_id|>\n\n{self._as_context(en)}<|eot_id|>"
                 for _, ja, en in history)
             prompt += (f"<|start_header_id|>Japanese<|end_header_id|>\n\n{text}<|eot_id|>"
                        "<|start_header_id|>English<|end_header_id|>\n\n")
@@ -758,7 +766,8 @@ class Translator(threading.Thread):
                            "translate next. Never translate or mention them:\n" + "\n".join(after))
             msgs = [{"role": "system", "content": system}] if system else []
             for _, src, en in history:
-                msgs += [{"role": "user", "content": fmt.format(text=src)}, {"role": "assistant", "content": en}]
+                msgs += [{"role": "user", "content": fmt.format(text=src)},
+                         {"role": "assistant", "content": self._as_context(en)}]
             msgs.append({"role": "user", "content": fmt.format(text=text)})
             path = "/v1/chat/completions"
             # Some models append translator's notes after a blank line.
