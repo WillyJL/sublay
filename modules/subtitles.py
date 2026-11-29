@@ -536,8 +536,18 @@ def embed(cfg, media, files, out, info, codec, langs):
         raise SystemExit("ffmpeg failed to embed subtitles")
 
 
+def _runaway(out, first):
+    """A translation that ran away instead of ending: much longer than the first pass, or a
+    loop over a few words."""
+    if first and len(out) > 2.5 * len(first) + 40:
+        return True
+    words = re.findall(r"\w+", out.lower())
+    return len(words) >= 16 and len(set(words)) * 4 < len(words)
+
+
 def refine(translator, lines, cfg):
-    """Second pass: retranslate every line knowing what comes after it, not just before."""
+    """Second pass: retranslate every line knowing what comes after it, not just before. The
+    context is the first-pass translations, so one bad retranslation can't spread."""
     n_after, n_before = cfg["subtitles"]["context_after"], cfg["translate"]["context_lines"]
     todo = [l for l in lines if l.src and l.lang not in translator.skip]
     history = []
@@ -549,11 +559,15 @@ def refine(translator, lines, cfg):
         except OSError as e:
             log("translation failed:", e)
             continue
-        if out:
-            if out != line.tr:
-                core.dlog(f"refined {line.tr!r} -> {out!r}")
+        first = line.tr
+        if out and _runaway(out, first):
+            core.dlog(f"refined {first!r} ran away, kept: {out[:80]!r}…")
+        elif out:
+            if out != first:
+                core.dlog(f"refined {first!r} -> {out!r}")
             line.tr = out
-            history.append((None, line.src, out))
+        if first or line.tr:
+            history.append((None, line.src, first or line.tr))
 
 
 def _lang(code):
