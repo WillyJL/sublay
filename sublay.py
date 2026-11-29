@@ -57,7 +57,8 @@ def main():
     subs.add_argument("-o", "--subs-output", metavar="PATH",
                       help="output path; default MEDIA.LANG.FORMAT, MEDIA.subbed.EXT or MEDIA.burned.EXT")
     subs.add_argument("--subs-track", choices=["translation", "source", "combined", "all"],
-                      help="what to write, embed or burn (all: every track, not for burn); default from config")
+                      help="what to write, embed or burn (all: every track, not for burn); default from config, "
+                           "else all, or combined for burn")
     subs.add_argument("--subs-format", choices=["ass", "srt", "vtt"],
                       help="file format for --subs-mode file; default from config, else -o's extension, else ass")
     args = ap.parse_args()

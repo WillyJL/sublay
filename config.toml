@@ -152,9 +152,10 @@ request = { chat_template_kwargs = { enable_thinking = false } }
 # --subs: transcribe and translate a whole file offline. Fonts and colors come
 # from [overlay].
 # What --subs-mode file writes, embed adds and burn renders: "translation", "source", "combined"
-# (source above its translation), or for file/embed "all" (three files/tracks). MP4/MOV/WebM
-# subtitles can't be styled, so embedding there leaves out the combined track.
-track = "translation"
+# (source above its translation), or for file/embed "all" (three files/tracks). "" = all for
+# file/embed, combined for burn. MP4/MOV/WebM subtitles can't be styled, so embedding there
+# leaves out the combined track.
+track = ""
 # --subs-mode file format: "ass" (styled), "srt" or "vtt". "" = from -o's extension, else ass.
 format = "vtt"
 # Only used to tag tracks; the translation prompts decide the actual language.

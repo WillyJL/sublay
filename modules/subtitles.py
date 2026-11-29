@@ -547,7 +547,7 @@ def run(cfg, mode, media, output, track, fmt=None):
         raise SystemExit(f"no such file: {media}")
     s = cfg["subtitles"]
     translating = cfg["translate"]["enabled"]
-    track = track or s["track"]
+    track = track or s["track"] or ("combined" if mode == "burn" else "all")
     info = probe(media)
     v = video_stream(info)
     if mode == "file":

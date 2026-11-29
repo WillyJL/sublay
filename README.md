@@ -44,17 +44,17 @@ These run as fast as the GPU allows, with no overlay. After transcribing, every 
 retranslated knowing the lines that follow it.
 
 ```sh
-./sublay.py --subs clip.mkv                         # clip.eng.ass with the translation
-./sublay.py --subs clip.mkv --subs-format vtt       # clip.eng.vtt (also srt), e.g. for web players
-./sublay.py --subs clip.mkv -o out.srt              # SRT, picked from the extension
-./sublay.py --subs clip.mkv --subs-track all        # clip.eng.ass, clip.mul.ass, clip.jpn.ass
-./sublay.py --subs clip.mkv --subs-mode embed --subs-track all  # clip.subbed.mkv, all tracks added
-./sublay.py --subs clip.mp4 --subs-mode burn --subs-track combined  # clip.burned.mp4
+./sublay.py --subs clip.mkv                         # clip.eng.vtt, clip.mul.vtt, clip.jpn.vtt
+./sublay.py --subs clip.mkv --subs-track translation --subs-format ass  # just clip.eng.ass
+./sublay.py --subs clip.mkv -o out.srt              # out.eng.srt, out.mul.srt, out.jpn.srt
+./sublay.py --subs clip.mkv --subs-mode embed       # clip.subbed.mkv, all tracks added
+./sublay.py --subs clip.mp4 --subs-mode burn        # clip.burned.mp4 with the combined track
 ```
 
-`--subs-track` picks `translation` (default), `source`, `combined` (source above translation,
-styled like the overlay) or, except for burning, `all`. Embedding into MP4/MOV/WebM leaves out
-the combined track and the styling, since their subtitle codecs can't carry it. Burning
+`--subs-track` picks `translation`, `source`, `combined` (source above translation, styled
+like the overlay) or, except for burning, `all`. By default files and embeds get all of them
+and burning gets combined. Embedding into MP4/MOV/WebM leaves out the combined track and the
+styling, since their subtitle codecs can't carry it. Burning
 re-encodes the video with the source's codec and pixel format, using VAAPI/NVENC when that works, at the lowest quality setting that still
 measures as visually the same as the source (VMAF 95 over a few samples), and copies the audio
 as-is.
