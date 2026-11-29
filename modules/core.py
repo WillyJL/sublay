@@ -418,10 +418,11 @@ class LlamaServer:
             log(f"reusing llama-server already on :{self.port}")
             self.proc = None
             return
+        # The host-RAM prompt cache grows to GBs and barely hits with a sliding context window.
         cmd = [str(ROOT / "vendor/llama.cpp/build/bin/llama-server"),
                "-m", str(ROOT / model["file"]), "--host", "127.0.0.1", "--port", str(self.port),
                "--device", srv["device"], "-ngl", str(srv["gpu_layers"]), "-c", str(srv["ctx"]),
-               "-np", "1", *srv.get("extra_args", [])]
+               "-np", "1", "--cache-ram", "0", *srv.get("extra_args", [])]
         self.logf = open(ROOT / "llama-server.log", "w")
         self.proc = subprocess.Popen(cmd, stdout=self.logf, stderr=subprocess.STDOUT)
         log("starting llama-server (log: llama-server.log)")
