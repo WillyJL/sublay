@@ -1,4 +1,4 @@
-"""Image translation UI: result windows, clipboard images. Qt objects here live on
+"""Image translation UI: result windows, the tray icon, clipboard images. Qt objects here live on
 the GUI thread; other threads go through Windows' signals."""
 import itertools
 import os
@@ -235,3 +235,54 @@ class Windows(QtCore.QObject):
 
     def count(self):
         return len(self.windows)
+
+
+def _icon():
+    pm = QtGui.QPixmap(64, 64)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QtGui.QPainter(pm)
+    p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    p.setBrush(QtGui.QColor("#ffe9a8"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawRoundedRect(4, 4, 56, 56, 12, 12)
+    f = p.font()
+    f.setPixelSize(40)
+    f.setBold(True)
+    p.setFont(f)
+    p.setPen(QtGui.QColor("#202020"))
+    p.drawText(QtCore.QRect(0, 0, 64, 64), Qt.AlignmentFlag.AlignCenter, "訳")
+    p.end()
+    return QtGui.QIcon(pm)
+
+
+class Tray(QtWidgets.QSystemTrayIcon):
+    """Live mode's tray icon: translate the clipboard image, hide the subtitles, quit."""
+
+    def __init__(self, windows, translate, overlay):
+        super().__init__(_icon())
+        self.windows, self.translate, self.overlay = windows, translate, overlay
+        self.setToolTip("sublay")
+        m = QtWidgets.QMenu()
+        clip = m.addAction("Translate clipboard image", self._clipboard)
+        clip.setEnabled(translate is not None)
+        self.hide_subs = m.addAction("Hide subtitles", self._toggle_subs)
+        self.hide_subs.setCheckable(True)
+        m.addSeparator()
+        m.addAction("Quit", app().quit)
+        self.menu = m
+        self.setContextMenu(m)
+        self.show()
+
+    def _clipboard(self):
+        data = read_clipboard()
+        try:
+            if data is None:
+                raise image.Image.UnidentifiedImageError
+            image.check(data)
+        except image.Image.UnidentifiedImageError:
+            self.showMessage("sublay", "No image on the clipboard", QtWidgets.QSystemTrayIcon.MessageIcon.Warning)
+            return
+        self.windows.translate(data, "clipboard", self.translate)
+
+    def _toggle_subs(self):
+        self.overlay.set_muted(self.hide_subs.isChecked())

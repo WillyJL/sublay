@@ -64,7 +64,7 @@ def main():
 
     core.DEBUG = args.debug
     if args.image is not None:
-        # Takes the lock itself, as a short-lived job.
+        # Before the lock: with a live instance running, --image is only its client.
         from modules import control
         control.run_image(cfg, args.image, args.output)
         return

@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from . import core
+from . import control, core, gui, image
 from .core import log
 
 
@@ -78,8 +78,17 @@ class Overlay(QtWidgets.QWidget):
         self.lines = collections.OrderedDict()
         self.hide_timer = QtCore.QTimer(self, singleShot=True, timeout=self.hide)
         self.status_text = ""
+        self.muted = False
         self.status_timer = QtCore.QTimer(self, singleShot=True, timeout=lambda: self.status(""))
         self.render()
+
+    def set_muted(self, muted):
+        """Hidden subtitles keep coming in, just not shown."""
+        self.muted = muted
+        if muted:
+            self.hide()
+        else:
+            self.render()
 
     def status(self, text, secs=0):
         """Show text in the newest translation row until secs pass or the first line arrives."""
@@ -144,7 +153,7 @@ class Overlay(QtWidgets.QWidget):
         g = self.screen_geo
         self.move(g.x() + (g.width() - self.width()) // 2,
                   g.y() + g.height() - self.o["bottom_margin"] - self.height())
-        if any(visible) or draft or self.status_text:
+        if (any(visible) or draft or self.status_text) and not self.muted:
             self.show()
             if self.o["hide_after"]:
                 self.hide_timer.start(int(self.o["hide_after"] * 1000))
@@ -190,7 +199,16 @@ def run(cfg):
     bridge.drop.connect(overlay.on_drop)
 
     pipeline = core.Pipeline(cfg, QtSink(bridge))
+    server = None
     try:
+        # Result windows and the tray come and go; only Quit or a signal ends live mode.
+        app.setQuitOnLastWindowClosed(False)
+        windows = gui.Windows()
+        translate = None
+        if pipeline.server:
+            translate = lambda data: image.translate_image(data, cfg, pipeline.server.port)
+        server = control.serve(cfg, translate, lambda data, title: windows.translate(data, title, translate))
+        tray = gui.Tray(windows, translate, overlay)  # kept alive for the loop
         pipeline.start()
         log("listening; Ctrl+C to quit")
         if cfg["overlay"]["ready_secs"]:
@@ -204,4 +222,6 @@ def run(cfg):
         tick.start()
         app.exec()
     finally:
+        if server:
+            server.shutdown()
         pipeline.stop()

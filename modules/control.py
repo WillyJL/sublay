@@ -1,10 +1,147 @@
-"""--image: translates an image file, stdin or the clipboard, into a window or a file."""
+"""The live instance's local HTTP server, and --image, which uses it when a live instance is
+running and translates on its own otherwise."""
+import base64
+import http.client
+import json
 import os
 import signal
 import sys
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import core, image
-from .core import log
+from .core import dlog, log
+
+MAX_BODY = 64 << 20
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server_version = "sublay"
+    protocol_version = "HTTP/1.1"
+
+    def _reply(self, code, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        if code >= 400:
+            # The request body may be unread; it mustn't be taken for the next request.
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _allowed(self):
+        """Only local callers that aren't web pages: the CLI (no Origin) and the browser extension.
+        Any site could otherwise post here from the user's browser, and a Host check stops DNS
+        rebinding."""
+        port = self.server.server_address[1]
+        if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            self._reply(403, {"error": "bad host"})
+            return False
+        origin = self.headers.get("Origin")
+        if origin and not origin.startswith("moz-extension://"):
+            self._reply(403, {"error": "origin not allowed"})
+            return False
+        return True
+
+    def do_GET(self):
+        if not self._allowed():
+            return
+        if urllib.parse.urlsplit(self.path).path == "/health":
+            self._reply(200, {"ok": True, "translate": self.server.translate is not None})
+        else:
+            self._reply(404, {"error": "not found"})
+
+    def do_POST(self):
+        if not self._allowed():
+            return
+        url = urllib.parse.urlsplit(self.path)
+        if url.path not in ("/translate", "/show"):
+            self._reply(404, {"error": "not found"})
+            return
+        try:
+            n = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            self._reply(411, {"error": "Content-Length required"})
+            return
+        if n > MAX_BODY:
+            self._reply(413, {"error": "image too large"})
+            return
+        data = self.rfile.read(n)
+        if self.server.translate is None:
+            self._reply(503, {"error": "translation is disabled"})
+            return
+        try:
+            image.check(data)
+        except image.Image.UnidentifiedImageError:
+            self._reply(415, {"error": "not an image format sublay can read"})
+            return
+        query = urllib.parse.parse_qs(url.query)
+        if url.path == "/show":
+            self.server.show(data, query.get("title", ["image"])[0])
+            self._reply(202, {"ok": True})
+            return
+        try:
+            res = self.server.translate(data)
+        except OSError as e:
+            log(f"image translation failed: {e}")
+            self._reply(502, {"error": f"translation failed: {e}"})
+            return
+        except Exception as e:
+            log(f"image translation failed: {e!r}")
+            self._reply(500, {"error": str(e) or type(e).__name__})
+            return
+        self._reply(200, {"png": base64.b64encode(res.png).decode(), "w": res.w, "h": res.h, "blocks": res.blocks})
+
+    def do_OPTIONS(self):
+        # No CORS: the extension's host permission makes it unnecessary, and web pages get nothing.
+        self._reply(405, {"error": "method not allowed"})
+
+    def log_message(self, fmt, *args):
+        dlog("http:", fmt % args)
+
+
+def serve(cfg, translate, show):
+    """Starts the server on [image] port in a daemon thread. translate(data) -> image.Result, or
+    None when translation is off; show(data, title) opens a result window. Returns the server, or
+    None if the port is taken."""
+    port = cfg["image"]["port"]
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+    except OSError as e:
+        log(f"image server not started: 127.0.0.1:{port}: {e.strerror}")
+        return None
+    srv.daemon_threads = True
+    srv.translate, srv.show = translate, show
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    log(f"image server on http://127.0.0.1:{port}")
+    return srv
+
+
+def _request(port, method, path, body=None, timeout=5):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request(method, path, body, {"Content-Type": "application/octet-stream"} if body else {})
+        r = conn.getresponse()
+        data = r.read()
+        try:
+            return r.status, json.loads(data)
+        except ValueError:
+            return r.status, {"error": data[:200].decode(errors="replace")}
+    finally:
+        conn.close()
+
+
+def live(port):
+    """Whether a live instance's image server answers on port."""
+    try:
+        status, body = _request(port, "GET", "/health", timeout=0.5)
+        return status == 200 and body.get("ok") is True
+    except OSError:
+        return False
+
 
 def _source(src):
     """(bytes, title) for an --image source."""
@@ -29,7 +166,25 @@ def run_image(cfg, src, output):
         image.check(data)
     except image.Image.UnidentifiedImageError:
         raise SystemExit(f"{src}: not an image format sublay can read")
-    _standalone(cfg, data, title, output, core.single_instance(image=True))
+    port = cfg["image"]["port"]
+    if not live(port):
+        lock = core.single_instance(give_up=lambda: live(port), image=True)
+        if lock is not None:
+            return _standalone(cfg, data, title, output, lock)
+    _client(port, data, title, output)
+
+
+def _client(port, data, title, output):
+    if output is None:
+        status, body = _request(port, "POST", "/show?" + urllib.parse.urlencode({"title": title}), data)
+        if status != 202:
+            raise SystemExit(f"the live instance refused the image: {body.get('error', status)}")
+        log("sent to the running sublay")
+        return
+    status, body = _request(port, "POST", "/translate", data, timeout=600)
+    if status != 200:
+        raise SystemExit(f"translation failed: {body.get('error', status)}")
+    _write(output, base64.b64decode(body["png"]))
 
 
 def _write(path, png):
