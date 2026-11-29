@@ -5,7 +5,6 @@ import io
 import json
 import math
 import re
-import sys
 import threading
 import time
 import unicodedata
@@ -169,8 +168,9 @@ def ocr(cfg, bgr):
     from rapidocr.ch_ppocr_rec import TextRecInput
     from rapidocr.utils.process_img import get_rotate_crop_image
     im = cfg["image"]
-    eng = _engine(_model_path(cfg, im["ocr_det"]), _model_path(cfg, im["ocr_rec"]))
+    det_path, rec_path = _model_path(cfg, im["ocr_det"]), _model_path(cfg, im["ocr_rec"])
     with _ocr_lock:
+        eng = _engine(det_path, rec_path)
         det = eng(bgr, use_rec=False)
         if det.boxes is None or not len(det.boxes):
             return []
@@ -698,6 +698,22 @@ def load(data):
         return np.array(ImageOps.exif_transpose(im).convert("RGBA"))
 
 
+def check(data):
+    """Raises Image.UnidentifiedImageError unless data is an image Pillow can read."""
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            im.verify()
+    except (OSError, SyntaxError, ValueError) as e:
+        raise Image.UnidentifiedImageError(str(e)) from e
+
+
+def qimage(data):
+    """Image bytes as a QImage, decoded like translate_image does."""
+    rgba = load(data)
+    h, w = rgba.shape[:2]
+    return QtGui.QImage(rgba.data, w, h, 4 * w, QtGui.QImage.Format.Format_RGBA8888).copy()
+
+
 def translate_image(data, cfg, port):
     """Image bytes -> Result with the translated image as PNG. Needs a QGuiApplication."""
     t0 = time.time()
@@ -743,39 +759,3 @@ def translate_image(data, cfg, port):
     return Result(bytes(buf.data()), w, h, [
         {"box": bl.bounds(), "quads": [b.quad.round(1).tolist() for b in bl.boxes], "vertical": bl.vertical,
          "source": bl.source, "translation": bl.translation} for bl in blocks])
-
-
-def read_source(src):
-    if src == "-":
-        return sys.stdin.buffer.read()
-    try:
-        with open(src, "rb") as f:
-            return f.read()
-    except OSError as e:
-        raise SystemExit(f"can't read {src}: {e.strerror}")
-
-
-def run_standalone(cfg, src, output, lock):
-    """Translates one image with a llama-server of its own (or one already on the port), stopping
-    it and releasing the instance lock as soon as the translation is done."""
-    data = read_source(src)
-    if not cfg["translate"]["enabled"]:
-        raise SystemExit("translation is disabled")
-    try:
-        Image.open(io.BytesIO(data)).verify()
-    except (Image.UnidentifiedImageError, OSError, SyntaxError):
-        raise SystemExit(f"{src}: not an image format Pillow can read")
-    ensure_qt()
-    tm = cfg["translate"]["models"][cfg["translate"]["model"]]
-    log(f"translator {cfg['translate']['model']}")
-    server = core.LlamaServer(cfg, tm)
-    try:
-        res = translate_image(data, cfg, server.port)
-    except OSError as e:
-        raise SystemExit(f"image translation failed: {e}")
-    finally:
-        server.stop()
-        lock.close()
-    with open(output, "wb") as f:
-        f.write(res.png)
-    log(f"wrote {output}")

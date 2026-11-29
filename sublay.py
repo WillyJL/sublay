@@ -1,31 +1,7 @@
 #!/usr/bin/env -S sh -c 'exec "$(dirname "$0")/.venv/bin/python" "$0" "$@"'
 import argparse
-import fcntl
-import os
-import sys
 
 from modules import config, core
-
-
-def single_instance(wait=False):
-    """Exit (or with wait, block until it's free) if another instance holds the lock. The kernel
-    drops it when the process dies, so a crash never leaves a stale lock behind."""
-    run_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/sublay-{os.getuid()}"
-    os.makedirs(run_dir, mode=0o700, exist_ok=True)
-    f = open(os.path.join(run_dir, "sublay.lock"), "a+")
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        f.seek(0)
-        holder = f.read().strip() or "?"
-        if not wait:
-            sys.exit(f"sublay is already running (pid {holder})")
-        core.log(f"waiting for the running sublay (pid {holder}) to finish")
-        fcntl.flock(f, fcntl.LOCK_EX)
-    f.truncate(0)
-    f.write(str(os.getpid()))
-    f.flush()
-    return f
 
 
 def main():
@@ -51,7 +27,8 @@ def main():
     mode.add_argument("--live", action="store_true", help="live subtitles of system audio in an overlay (default)")
     mode.add_argument("--subs", metavar="MEDIA", help="subtitle a media file offline (see --subs-mode)")
     mode.add_argument("--image", metavar="SRC",
-                      help="translate the text in an image file (- for stdin)")
+                      help="translate the text in an image: a file, - for stdin, or clip for the clipboard; "
+                           "shown in a window unless -o is given")
     mode.add_argument("--fetch", nargs="*", metavar="KEY",
                       help="download the selected VAD/STT/translator models, the given model keys, or all")
 
@@ -82,13 +59,16 @@ def main():
         ap.error("--live-* options need --live (or no mode)")
     if args.output is not None and args.subs is None and args.image is None:
         ap.error("-o needs --subs or --image")
-    if args.image is not None and args.output is None:
-        ap.error("--image needs -o for now")
     if args.subs_format and args.subs_mode not in (None, "file"):
         ap.error("--subs-format only applies to --subs-mode file")
 
     core.DEBUG = args.debug
-    lock = single_instance(wait=args.image is not None)  # held until exit
+    if args.image is not None:
+        # Takes the lock itself, as a short-lived job.
+        from modules import control
+        control.run_image(cfg, args.image, args.output)
+        return
+    lock = core.single_instance()  # held until exit
     if args.stt:
         cfg["stt"]["model"] = args.stt
     if args.stt_context is not None:
@@ -109,10 +89,6 @@ def main():
     if args.fetch is not None:
         from modules.fetch import fetch
         fetch(cfg, args.fetch)
-        return
-    if args.image is not None:
-        from modules import image
-        image.run_standalone(cfg, args.image, args.output, lock)
         return
     core.load_tc(args.verbose)
     if args.subs is not None:

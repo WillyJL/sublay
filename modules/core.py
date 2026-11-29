@@ -1,5 +1,7 @@
 """Audio -> VAD -> STT -> translation pipeline, shared by the live overlay and offline subtitling."""
+import atexit
 import collections
+import fcntl
 import http.client
 import itertools
 import json
@@ -35,6 +37,38 @@ def log(*a):
 def dlog(*a):
     if DEBUG:
         log("DEBUG", *a)
+
+
+def single_instance(give_up=None, image=False):
+    """The instance lock, held until the returned file is closed or the process exits (the kernel
+    drops it then, so a crash never leaves a stale lock). If another instance holds it: exits, or
+    waits when that's a short-lived image translation (image=True marks this one as such), or with
+    give_up, waits for it but returns None as soon as give_up() is true."""
+    run_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/sublay-{os.getuid()}"
+    os.makedirs(run_dir, mode=0o700, exist_ok=True)
+    f = open(os.path.join(run_dir, "sublay.lock"), "a+")
+    waiting = False
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            f.seek(0)
+            pid, _, mode = f.read().strip().partition(" ")
+            if give_up is None and mode != "image":
+                sys.exit(f"sublay is already running (pid {pid or '?'})")
+            if not waiting:
+                what = "an image translation" if mode == "image" else "the running sublay"
+                log(f"waiting for {what} (pid {pid or '?'})")
+                waiting = True
+            if give_up and give_up():
+                f.close()
+                return None
+            time.sleep(0.5)
+    f.truncate(0)
+    f.write(f"{os.getpid()} image" if image else str(os.getpid()))
+    f.flush()
+    return f
 
 
 def load_tc(verbose):
@@ -578,6 +612,11 @@ class Transcriber(threading.Thread):
         return bool(k) and any("".join(terms[i:i + k]) in t for i in range(len(terms) - k + 1))
 
 
+# Servers started by this process, stopped at exit even if their owner never got to it.
+_servers = set()
+atexit.register(lambda: [s.stop() for s in list(_servers)])
+
+
 class LlamaServer:
     def __init__(self, cfg, model):
         srv = cfg["translate"]["server"]
@@ -596,6 +635,7 @@ class LlamaServer:
                "--cache-ram", "0", *srv.get("extra_args", [])]
         self.logf = open(ROOT / "llama-server.log", "w")
         self.proc = subprocess.Popen(cmd, stdout=self.logf, stderr=subprocess.STDOUT)
+        _servers.add(self)
         log("starting llama-server (log: llama-server.log)")
         try:
             while not self.healthy():
@@ -615,7 +655,8 @@ class LlamaServer:
             return False
 
     def stop(self):
-        if self.proc:
+        _servers.discard(self)
+        if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:
                 self.proc.wait(10)
