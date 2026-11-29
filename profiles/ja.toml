@@ -17,6 +17,9 @@ drop = [
 [stt.models.cohere]
 language = "ja"
 
+[stt.models.qwen3asr]
+language = "ja"
+
 [lines]
 # Lines that fully match this are dropped: laughter (ふふっ, アハハハ。), "(笑)", "www". "" = off.
 drop_regex = '[\s。、．.,…・ー〜~！!？?♪♡()（）「」笑草wWｗ]*|[\s。、．.,…・ー〜~！!？?♪♡()（）「」]*(?:[はハひヒふフへヘほホ][っッー〜~]*){2,}[\s。、．.,…・ー〜~！!？?♪♡()（）「」っッ]*|[あアえエうウ][っッー]*(?:[はハひヒふフへヘほホ]{2}|[はハひヒふフへヘほホ][っッ])[\s。、．.,…・ー〜~！!？?♪♡()（）「」はハひヒふフへヘほホっッ]*'
