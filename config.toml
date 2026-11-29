@@ -11,7 +11,7 @@ split_channels = false
 
 [vad]
 model = "silero"
-threshold = 0.001
+threshold = 0.1
 # Silence this long ends a line.
 min_silence_ms = 500
 # Speech before onset that gets kept, so the first syllable isn't clipped.
@@ -30,6 +30,9 @@ gate = true
 min_peak = 0.0
 # Max boost applied to quiet audio before VAD (STT always gets the raw audio). 1 = off.
 agc_max_gain = 1
+# Restart the VAD after this many seconds without speech: after loud speech it can stop
+# hearing quiet speech entirely, however low `threshold` is. 0 = off.
+reset_after_s = 1.5
 
 [stt]
 # Auto-detects 30 languages.

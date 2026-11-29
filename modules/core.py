@@ -123,6 +123,8 @@ class Capture(threading.Thread):
         self.lead_max = self.preroll.maxlen + int(1000 / ms)
         self.agc_max = v["agc_max_gain"]
         self.agc_decay = 0.5 ** (ms / 500)
+        self.reset_frames = int(v.get("reset_after_s", 0) * 1000 / ms)
+        self.quiet = 0
         self.env = 1e-4
         self.lock = threading.Lock()
         self.current = None
@@ -171,7 +173,15 @@ class Capture(threading.Thread):
             # Silero stops hearing quiet speech after loud audio; normalize what it sees.
             self.env = max(float(np.abs(a).max()), self.env * self.agc_decay, 1e-4)
             gain = min(max(0.3 / self.env, 1.0), self.agc_max)
-            pending_p.extend(self.vad.stream_feed(a * gain).probs)
+            probs = self.vad.stream_feed(a * gain).probs
+            pending_p.extend(probs)
+            # Silero's state can get stuck after loud speech and miss all later quiet speech;
+            # starting it over once it has heard nothing for a while snaps it out of that.
+            for p in probs:
+                self.quiet = self.quiet + 1 if p < 0.05 else 0
+            if self.reset_frames and self.quiet >= self.reset_frames:
+                self.vad.stream_reset()
+                self.quiet = 0
             while pending_p and pending_a:
                 a, p = pending_a.popleft(), pending_p.popleft()
                 self.pos += 1
