@@ -725,7 +725,9 @@ class Translator(threading.Thread):
         """A translation as the model sees it when translating the lines after it: without the
         sounds in asterisks, or one invented sound at the end of a line becomes the pattern for
         every line after. A line that's only sounds keeps them, as the example for those."""
-        return cls.SOUND.sub("", en).strip() or en
+        bare = cls.SOUND.sub("", en).strip()
+        # Dropping a sound off the start leaves the next word lowercase, which the model copies.
+        return bare[:1].upper() + bare[1:] if bare else en
     NOTE = re.compile(r"\s*\*?[(（\[［][^()（）\[\]［］]*[)）\]］]\*?")
     STARRED = re.compile(r"\*([^*]+)\*([.,!?…~]*)")
     # Turn up in sentences but not in a sound or action (*knock knock*, *sighs*).
