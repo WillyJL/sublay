@@ -604,11 +604,11 @@ def run(cfg, mode, media, output, track, fmt=None):
     src_lang = collections.Counter(l.lang for l in lines).most_common(1)[0][0]
     (src_code, src_name), (tr_code, tr_name) = _lang(src_lang), _lang(s["translation_language"])
     langs = {"source": (src_code, src_name), "translation": (tr_code, tr_name),
-             "combined": (tr_code, f"{tr_name} + {src_name}")}
+             "combined": ("mul", f"{tr_name} + {src_name}")}
     size = (v["width"], v["height"]) if v else (1920, 1080)
 
     if mode == "file":
-        # Named like video.eng.ass / video.jpn.ass / video.combined.ass, which media servers
+        # Named like video.eng.ass / video.jpn.ass / video.mul.ass, which media servers
         # match to the video by language. An output path names the file as-is when there's only one, and
         # otherwise lends its extension, even if it doesn't match the format.
         if "source" in tracks and "translation" in tracks and src_code == tr_code:
@@ -617,7 +617,7 @@ def run(cfg, mode, media, output, track, fmt=None):
         base = Path(output).with_suffix("") if output else media.with_suffix("")
         ext = output and Path(output).suffix or f".{fmt}"
         files = {t: Path(output) if output and track != "all" else
-                 base.with_name(f"{base.name}.{'combined' if t == 'combined' else langs[t][0]}{ext}")
+                 base.with_name(f"{base.name}.{langs[t][0]}{ext}")
                  for t in tracks}
         for t, path in files.items():
             if fmt == "ass":

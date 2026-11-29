@@ -47,7 +47,7 @@ retranslated knowing the lines that follow it.
 ./sublay.py --subs clip.mkv                         # clip.eng.ass with the translation
 ./sublay.py --subs clip.mkv --subs-format vtt       # clip.eng.vtt (also srt), e.g. for web players
 ./sublay.py --subs clip.mkv -o out.srt              # SRT, picked from the extension
-./sublay.py --subs clip.mkv --subs-track all        # clip.eng.ass, clip.combined.ass, clip.jpn.ass
+./sublay.py --subs clip.mkv --subs-track all        # clip.eng.ass, clip.mul.ass, clip.jpn.ass
 ./sublay.py --subs clip.mkv --subs-mode embed --subs-track all  # clip.subbed.mkv, all tracks added
 ./sublay.py --subs clip.mp4 --subs-mode burn --subs-track combined  # clip.burned.mp4
 ```
