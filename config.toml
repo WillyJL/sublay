@@ -46,6 +46,9 @@ drop = []
 # Free text describing the audio (topic, speakers, names) to bias recognition.
 # Used by qwen3asr and whisper, ignored by the rest. "" = off.
 context = ""
+# Terms (names, jargon) to bias recognition towards, most important first; overflow
+# past the model's context window drops the tail. Used by qwen3asr and whisper.
+vocabulary = []
 
 [stt.models.cohere]
 # 14 languages, best measured on conversational Japanese. No auto-detect: language is fixed.

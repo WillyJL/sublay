@@ -277,9 +277,8 @@ class Transcriber(threading.Thread):
         self.tag = "" if self.side < 0 else "LR"[self.side] + " "
         s = cfg["stt"]
         self.lang = s["models"][s["model"]].get("language") or None
-        self.run_opts = s["models"][s["model"]].get("run", {})
-        if s["context"]:
-            self.run_opts = {"prompt": s["context"], **self.run_opts}
+        hints = {"prompt": s["context"], "vocabulary": s["vocabulary"]}
+        self.run_opts = {**{k: v for k, v in hints.items() if v}, **s["models"][s["model"]].get("run", {})}
         self.interval = s["partial_interval_ms"] / 1000
         self.drop = set(s.get("drop", []))
         ln = cfg["lines"]

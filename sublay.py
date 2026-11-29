@@ -34,6 +34,8 @@ def main():
     shared.add_argument("-p", "--profile", help="merge profiles/PROFILE.toml over config.toml")
     shared.add_argument("--stt", help=f"one of {list(k for k in cfg['stt']['models'] if k != cfg['vad']['model'])}")
     shared.add_argument("--stt-context", metavar="TEXT", help="describe the audio to the STT (overrides stt.context)")
+    shared.add_argument("--stt-vocabulary", metavar="TERMS",
+                        help="comma-separated terms to bias the STT towards (overrides stt.vocabulary)")
     shared.add_argument("--translator", help=f"one of {list(cfg['translate']['models'])}")
     shared.add_argument("--no-translate", action="store_true")
     shared.add_argument("--split", action="store_true", help="transcribe left and right channels separately")
@@ -80,6 +82,8 @@ def main():
         cfg["stt"]["model"] = args.stt
     if args.stt_context is not None:
         cfg["stt"]["context"] = args.stt_context
+    if args.stt_vocabulary is not None:
+        cfg["stt"]["vocabulary"] = [t.strip() for t in args.stt_vocabulary.split(",") if t.strip()]
     if args.translator:
         cfg["translate"]["model"] = args.translator
     if args.no_translate:
