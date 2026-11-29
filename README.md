@@ -57,7 +57,7 @@ and burning gets combined. Embedding into MP4/MOV/WebM drops the styling, since 
 codecs can't carry it, so combined there is just the two lines stacked. Burning
 re-encodes the video with the source's codec and pixel format, using VAAPI/NVENC when that works, at the lowest quality setting that still
 measures as visually the same as the source (VMAF 95 over a few samples), and copies the audio
-as-is.
+as-is. Videos under 540 lines are upscaled to 540 first so the subtitles stay legible.
 Defaults are under `[subtitles]` in `config.toml`.
 
 Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in

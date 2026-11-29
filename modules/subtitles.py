@@ -382,7 +382,20 @@ def _has_vmaf():
     return " libvmaf " in r.stdout
 
 
-def _references(media, info, v, ass, tmp, b):
+def burn_size(v, b):
+    """Output size: the source's, or upscaled to min_height so small videos get legible subtitles."""
+    w, h = v["width"], v["height"]
+    if not b["min_height"] or h >= b["min_height"]:
+        return w, h
+    return round(w * b["min_height"] / h / 2) * 2, round(b["min_height"] / 2) * 2
+
+
+def _filters(v, ass, size):
+    scale = f"scale={size[0]}:{size[1]}:flags=lanczos," if size != (v["width"], v["height"]) else ""
+    return f"{scale}subtitles={ass}"
+
+
+def _references(media, info, v, vf, tmp, b):
     """Short lossless clips of the video with subtitles rendered in, spread over the video."""
     pix = v.get("pix_fmt", "yuv420p")
     dur = float(v.get("duration") or info["format"].get("duration") or 0)
@@ -396,7 +409,7 @@ def _references(media, info, v, ass, tmp, b):
         # can't take them afterwards.
         cmd = ["ffmpeg", "-v", "error", "-y", *(["-ss", f"{ss:.3f}", "-copyts"] if ss is not None else []),
                "-i", str(media), *(["-t", str(t)] if t else []), "-map", f"0:{v['index']}",
-               "-vf", f"subtitles={ass},setpts=PTS-STARTPTS", "-c:v", "ffv1", "-pix_fmt", pix, "-fps_mode", "passthrough", str(ref)]
+               "-vf", f"{vf},setpts=PTS-STARTPTS", "-c:v", "ffv1", "-pix_fmt", pix, "-fps_mode", "passthrough", str(ref)]
         if subprocess.run(cmd).returncode:
             raise SystemExit("ffmpeg failed to cut quality samples")
         refs.append(ref)
@@ -452,7 +465,13 @@ def burn(cfg, media, ass, out, info):
     v = video_stream(info)
     codec, pix = v["codec_name"], v.get("pix_fmt", "yuv420p")
     rate = video_bitrate(info, v)
-    hw = hw_encoder(cfg, codec, pix, v["width"], v["height"])
+    size = burn_size(v, b)
+    vf = _filters(v, ass, size)
+    if size != (v["width"], v["height"]):
+        log(f"upscaling {v['width']}x{v['height']} to {size[0]}x{size[1]}")
+    # Without a quality search, more pixels need proportionally more bits.
+    target = int(rate * b["bitrate_scale"] * size[0] * size[1] / (v["width"] * v["height"]))
+    hw = hw_encoder(cfg, codec, pix, *size)
     maps = ["-map", f"0:{v['index']}", "-map", "0:a?", "-map", "0:s?"]
     if out.suffix.lower() in MATROSKA:
         maps += ["-map", "0:t?"]
@@ -461,7 +480,7 @@ def burn(cfg, media, ass, out, info):
         refs = None
         if b["vmaf"] and _has_vmaf():
             log("cutting quality samples")
-            refs = _references(media, info, v, ass, tmp, b)
+            refs = _references(media, info, v, vf, tmp, b)
         elif b["vmaf"]:
             log("ffmpeg has no libvmaf, so quality can't be measured; going by bitrate")
         for attempt in ([hw] if hw else []) + [None]:
@@ -476,8 +495,8 @@ def burn(cfg, media, ass, out, info):
                     rc = _rate_control(encoder, kind, quality[0], q)
                     how = f"{quality[0].lstrip('-')} {q} (VMAF {got:.1f})"
                 else:
-                    rc = ["-b:v", str(int(rate * b["bitrate_scale"]))]
-                    how = f"{int(rate * b['bitrate_scale']) // 1000} kb/s"
+                    rc = ["-b:v", str(target)]
+                    how = f"{target // 1000} kb/s"
             except EncodeError as e:
                 if attempt is None:
                     raise SystemExit(f"quality search failed: {e}")
@@ -485,7 +504,7 @@ def burn(cfg, media, ass, out, info):
                 continue
             log(f"burning in with {where} at {how}")
             cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y", *pre, "-i", str(media), *maps,
-                   "-vf", f"subtitles={ass}{suffix}", *args, *rc, *tail]
+                   "-vf", f"{vf}{suffix}", *args, *rc, *tail]
             if subprocess.run(cmd).returncode == 0:
                 new = video_bitrate(probe(out), video_stream(probe(out)))
                 log(f"video at {new // 1000} kb/s, source {rate // 1000} kb/s")

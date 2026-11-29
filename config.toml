@@ -190,8 +190,12 @@ device = ""
 vmaf = 95
 samples = 4
 sample_s = 4
-# Without VMAF (off, ffmpeg lacks libvmaf, or the encoder has no quality mode): source bitrate × this.
+# Without VMAF (off, ffmpeg lacks libvmaf, or the encoder has no quality mode): source bitrate × this
+# (and × the extra pixels when upscaling).
 bitrate_scale = 1.5
+# Videos shorter than this many lines are upscaled to it, so the subtitles aren't drawn at a
+# blurry low resolution. 0 = keep the source size.
+min_height = 540
 
 [overlay]
 # Index into the screen list Qt reports; -1 = primary.
