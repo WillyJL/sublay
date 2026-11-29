@@ -110,10 +110,9 @@ sublay answers).
 The add-on isn't signed. To try it until the browser restarts, open `about:debugging` → This
 Firefox → Load Temporary Add-on… and pick `extension/manifest.json`. To keep it installed, set
 `xpinstall.signatures.required` to `false` in `about:config` (Developer Edition and
-Nightly allow this; release Firefox doesn't), then
+Nightly allow this; release Firefox doesn't) and install `sublay.xpi` from `about:addons` → ⚙ →
+Install Add-on From File… After changing `extension/`, rebuild it with
 
 ```sh
 (cd extension && zip -r ../sublay.xpi .)
 ```
-
-and install `sublay.xpi` from `about:addons` → ⚙ → Install Add-on From File…
