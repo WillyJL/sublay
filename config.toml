@@ -235,6 +235,40 @@ bitrate_scale = 1.5
 # blurry low resolution. 0 = keep the source size.
 min_height = 540
 
+[image]
+# Text in images (--image): CPU OCR, then the translator above, drawn back into the image.
+# OCR models, keys into [image.models]; profiles pick a recognizer for their script.
+ocr_det = "ppocrv6_det"
+ocr_rec = "ppocrv6_rec"
+# Recognized text scoring below this (0-1) is left alone; also drops most stylized sound effects.
+min_score = 0.6
+# Erasing the original text: a box whose surroundings vary less than this (per-channel std,
+# 0-255) is filled with their median colour.
+fill_max_std = 12
+# Vertical text: the English is turned "cw" or "ccw" to run along the column, or "none" to
+# lay it horizontally in the column's space.
+vertical_rotation = "cw"
+# "" = [overlay] font.
+font = ""
+bold = true
+# For models without image_system / image_prompt of their own.
+system = "You translate text found in an image (comics, games, screenshots, ads) into natural, idiomatic English. The user sends a numbered list of text blocks in reading order; reply with the same numbers, one translated block per line, nothing else. Keep names consistent, keep colloquialisms, slang and vulgarity as they are; never soften, censor, or comment. Keep each translation about as short as the original so it fits where the original was."
+
+[image.models.ppocrv6_det]
+# PP-OCRv6 detection: script-independent text boxes.
+file = "models/PP-OCRv6_det_medium.onnx"
+url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_medium.onnx"
+
+[image.models.ppocrv6_rec]
+# PP-OCRv6 recognition: Chinese, Japanese, English and Latin-script languages.
+file = "models/PP-OCRv6_rec_medium.onnx"
+url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_medium.onnx"
+
+[image.models.ppocrv5_cyrillic_rec]
+# PP-OCRv5 recognition for Cyrillic scripts (PP-OCRv6 doesn't cover them).
+file = "models/cyrillic_PP-OCRv5_rec_mobile.onnx"
+url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/cyrillic_PP-OCRv5_rec_mobile.onnx"
+
 [overlay]
 # Index into the screen list Qt reports; -1 = primary.
 screen = -1

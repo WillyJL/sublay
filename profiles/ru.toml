@@ -19,3 +19,6 @@ short_line_chars = 6
 
 [translate]
 model = "gemma"
+
+[image]
+ocr_rec = "ppocrv5_cyrillic_rec"

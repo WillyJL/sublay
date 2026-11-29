@@ -6,10 +6,11 @@ from .config import ROOT
 
 
 def fetch(cfg, keys):
-    """keys: model keys, ["all"] for every model, or [] for the selected STT/translator + VAD."""
-    models = {**cfg["stt"]["models"], **cfg["translate"]["models"]}
+    """keys: model keys, ["all"] for every model, or [] for the selected VAD/STT/translator/OCR."""
+    models = {**cfg["stt"]["models"], **cfg["translate"]["models"], **cfg["image"]["models"]}
     if not keys:
-        keys = [cfg["vad"]["model"], cfg["stt"]["model"], cfg["translate"]["model"]]
+        keys = [cfg["vad"]["model"], cfg["stt"]["model"], cfg["translate"]["model"],
+                cfg["image"]["ocr_det"], cfg["image"]["ocr_rec"]]
     elif keys == ["all"]:
         keys = list(models)
     for key in keys:

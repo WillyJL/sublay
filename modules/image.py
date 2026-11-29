@@ -1,0 +1,781 @@
+"""Text in images: OCR on the CPU, translation through llama-server, the English drawn back over
+the erased original."""
+import collections
+import io
+import json
+import math
+import re
+import sys
+import threading
+import time
+import unicodedata
+import urllib.request
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+from PyQt6 import QtCore, QtGui
+
+from . import core
+from .config import ROOT
+from .core import dlog, log
+
+# Detection works on a copy scaled down to this; recognition reads crops of the full image, where
+# small text in tall pages survives.
+DET_MAX_SIDE = 2000
+# Rotations within this many degrees of axis-aligned are detector noise.
+SNAP_DEG = 4
+SAME_ANGLE_DEG = 6
+# A crop this much taller than wide is a vertical column (with at least 2 characters).
+VERTICAL_RATIO = 1.5
+# Lines join a block when their gap is under this × the line height and their sizes are close.
+LINE_GAP = 0.6
+LINE_SIZE_RATIO = 1.6
+LINE_OVERLAP = 0.3
+# Furigana: kana whose short side is under this × the text it sits against.
+FURIGANA_RATIO = 0.55
+# Blocks per translation request are capped by source characters, so a page plus the
+# subtitles' prompt fit in the shared context together.
+CHUNK_CHARS = 600
+MIN_FONT_PX = 10
+# Regions thicker than this (pixels) are inpainted scaled down to it.
+INPAINT_THICKNESS = 48
+
+_ocr_lock = threading.Lock()
+_ocr = {}
+# Image jobs take turns on their llama-server slot.
+_translate_lock = threading.Lock()
+
+
+@dataclass(eq=False)
+class Box:
+    quad: np.ndarray  # 4×2 float32, image pixels
+    text: str
+    score: float
+    angle: float = 0.0  # degrees clockwise the text (or column) is turned
+    vertical: bool = False
+    # Axis-aligned rect in the frame turned back by `angle`.
+    x: float = 0.0
+    y: float = 0.0
+    w: float = 0.0
+    h: float = 0.0
+
+    @property
+    def short(self):
+        return min(self.w, self.h)
+
+    @property
+    def size(self):
+        """Line height for horizontal text, column width for vertical."""
+        return self.w if self.vertical else self.h
+
+
+@dataclass
+class Block:
+    boxes: list
+    angle: float
+    vertical: bool
+    source: str = ""
+    translation: str = ""
+    # Furigana on the block's text: erased with it, never translated.
+    ruby: list = field(default_factory=list)
+    # Filled in when erasing.
+    ink: tuple = None
+    bg: tuple = None
+
+    def frame_rect(self):
+        x0 = min(b.x for b in self.boxes)
+        y0 = min(b.y for b in self.boxes)
+        x1 = max(b.x + b.w for b in self.boxes)
+        y1 = max(b.y + b.h for b in self.boxes)
+        return x0, y0, x1 - x0, y1 - y0
+
+    def bounds(self):
+        return _bounds([b.quad for b in self.boxes])
+
+
+def _bounds(quads):
+    pts = np.concatenate(quads)
+    x0, y0 = pts.min(0)
+    x1, y1 = pts.max(0)
+    return [int(x0), int(y0), int(math.ceil(x1 - x0)), int(math.ceil(y1 - y0))]
+
+
+@dataclass
+class Result:
+    png: bytes
+    w: int
+    h: int
+    blocks: list = field(default_factory=list)
+
+
+def _rot(x, y, deg):
+    a = math.radians(deg)
+    c, s = math.cos(a), math.sin(a)
+    return x * c - y * s, x * s + y * c
+
+
+def _frame(b, angle):
+    """Sets b's axis-aligned rect in the frame turned back by angle."""
+    c = b.quad.mean(0)
+    fx, fy = _rot(c[0], c[1], -angle)
+    b.x, b.y = fx - b.w / 2, fy - b.h / 2
+
+
+def _measure(quad, text):
+    """Box from a detection quad: text angle, orientation and size along/across the text."""
+    e1, e2 = quad[1] - quad[0], quad[3] - quad[0]
+    l1, l2 = float(np.hypot(*e1)), float(np.hypot(*e2))
+    long_e = e1 if l1 >= l2 else e2
+    a = math.degrees(math.atan2(long_e[1], long_e[0]))
+    a = (a + 90) % 180 - 90  # (-90, 90]
+    long_s, short_s = max(l1, l2), min(l1, l2)
+    if abs(a) > 45:
+        # Long side runs top-bottom: a column (or a single tall glyph).
+        angle, w, h = a - 90 if a > 0 else a + 90, short_s, long_s
+    else:
+        angle, w, h = a, long_s, short_s
+    if abs(angle) < SNAP_DEG:
+        angle = 0.0
+    b = Box(quad, text, 0.0, angle, w=w, h=h)
+    b.vertical = h > VERTICAL_RATIO * w and len(text) >= 2
+    _frame(b, angle)
+    return b
+
+
+def _engine(det_path, rec_path):
+    from rapidocr import RapidOCR
+    key = (det_path, rec_path)
+    if key not in _ocr:
+        _ocr[key] = RapidOCR(params={
+            "Global.use_cls": False, "Global.log_level": "warning", "Global.max_side_len": DET_MAX_SIDE,
+            "Det.model_path": det_path, "Rec.model_path": rec_path})
+    return _ocr[key]
+
+
+def _model_path(cfg, key):
+    models = cfg["image"]["models"]
+    if key not in models:
+        raise SystemExit(f"unknown image model {key!r}; known: {', '.join(models)}")
+    path = ROOT / models[key]["file"]
+    if not path.exists():
+        raise SystemExit(f"missing {path.name}; run ./sublay.py --fetch {key}")
+    return str(path)
+
+
+def ocr(cfg, bgr):
+    """Detected text boxes, with recognition scores; nothing filtered yet."""
+    from rapidocr.ch_ppocr_rec import TextRecInput
+    from rapidocr.utils.process_img import get_rotate_crop_image
+    im = cfg["image"]
+    eng = _engine(_model_path(cfg, im["ocr_det"]), _model_path(cfg, im["ocr_rec"]))
+    with _ocr_lock:
+        det = eng(bgr, use_rec=False)
+        if det.boxes is None or not len(det.boxes):
+            return []
+        quads = [np.asarray(q, dtype=np.float32) for q in det.boxes]
+        crops = [get_rotate_crop_image(bgr, q) for q in quads]
+        rec = eng._load_rec_model()(TextRecInput(img=crops))
+    boxes = []
+    for q, t, s in zip(quads, rec.txts, rec.scores):
+        if t.strip():
+            b = _measure(q, t.strip())
+            b.score = float(s)
+            boxes.append(b)
+    return boxes
+
+
+def _is_kana(text):
+    return bool(text) and all("぀" <= c <= "ヿ" or c in "ー・" for c in text)
+
+
+def _furigana(boxes):
+    """{index: base box} for kana boxes sitting tight against much larger text: above a
+    horizontal line or right of a vertical column."""
+    out = {}
+    for i, a in enumerate(boxes):
+        if not _is_kana(a.text):
+            continue
+        for b in boxes:
+            if (b is a or abs(a.angle - b.angle) > SAME_ANGLE_DEG or a.short >= FURIGANA_RATIO * b.short
+                    or not any(unicodedata.name(c, "").startswith("CJK UNIFIED") for c in b.text)):
+                continue
+            _frame(a, b.angle)
+            slack = 0.3 * b.short
+            if not b.vertical:
+                gap = b.y - (a.y + a.h)
+                along = a.x >= b.x - slack and a.x + a.w <= b.x + b.w + slack
+            else:
+                gap = a.x - (b.x + b.w)
+                along = a.y >= b.y - slack and a.y + a.h <= b.y + b.h + slack
+            if along and -0.6 * a.short <= gap <= 0.5 * a.short:
+                out[i] = b
+                dlog(f"furigana {a.text!r} on {b.text!r}")
+                break
+        _frame(a, a.angle)
+    return out
+
+
+def wants_translation(text, skip):
+    """Only text with letters, and not text already in a skipped language (for English: Latin
+    letters only)."""
+    letters = [c for c in unicodedata.normalize("NFKC", text) if c.isalpha()]
+    if not letters:
+        return False
+    if "en" in skip and all(c.isascii() for c in letters):
+        return False
+    return True
+
+
+def _joins(a, b):
+    """Whether lines a and b (same angle and orientation) belong to one block."""
+    if max(a.size, b.size) > LINE_SIZE_RATIO * min(a.size, b.size):
+        return False
+    size = min(a.size, b.size)
+    if not a.vertical:
+        gap = max(a.y, b.y) - min(a.y + a.h, b.y + b.h)
+        overlap = min(a.x + a.w, b.x + b.w) - max(a.x, b.x)
+        span = min(a.w, b.w)
+    else:
+        gap = max(a.x, b.x) - min(a.x + a.w, b.x + b.w)
+        overlap = min(a.y + a.h, b.y + b.h) - max(a.y, b.y)
+        span = min(a.h, b.h)
+    return -0.3 * size < gap < LINE_GAP * size and overlap > LINE_OVERLAP * span
+
+
+def _join_text(lines):
+    out = ""
+    for t in lines:
+        if out and not (core._wide(out[-1]) or core._wide(t[0])) and not out.endswith("-"):
+            out += " "
+        out += t
+    return out
+
+
+def _between(a, b, others):
+    """Whether another box sits in the gap between lines a and b (all framed alike)."""
+    if not a.vertical:
+        x0, x1 = max(a.x, b.x), min(a.x + a.w, b.x + b.w)
+        y0, y1 = min(a.y + a.h, b.y + b.h), max(a.y, b.y)
+    else:
+        y0, y1 = max(a.y, b.y), min(a.y + a.h, b.y + b.h)
+        x0, x1 = min(a.x + a.w, b.x + b.w), max(a.x, b.x)
+    for c in others:
+        if c is a or c is b:
+            continue
+        if c.x < x1 and c.x + c.w > x0 and c.y < y1 and c.y + c.h > y0:
+            return True
+    return False
+
+
+def group(boxes, obstacles=()):
+    """Merges lines into blocks, each in reading order, and orders the blocks. Lines don't join
+    across any of obstacles (other text left as it is) or each other."""
+    parent = list(range(len(boxes)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, a in enumerate(boxes):
+        for j in range(i + 1, len(boxes)):
+            b = boxes[j]
+            if a.vertical != b.vertical or abs(a.angle - b.angle) > SAME_ANGLE_DEG:
+                continue
+            _frame(b, a.angle)
+            ok = _joins(a, b)
+            if ok:
+                others = [c for c in (*boxes, *obstacles) if abs(c.angle - a.angle) <= SAME_ANGLE_DEG]
+                for c in others:
+                    _frame(c, a.angle)
+                ok = not _between(a, b, others)
+                for c in others:
+                    _frame(c, c.angle)
+            _frame(b, b.angle)
+            if ok:
+                parent[find(j)] = find(i)
+    groups = collections.defaultdict(list)
+    for i in range(len(boxes)):
+        groups[find(i)].append(boxes[i])
+    blocks = []
+    for members in groups.values():
+        angle = float(np.median([b.angle for b in members]))
+        for b in members:
+            _frame(b, angle)
+        vertical = members[0].vertical
+        # Columns read right to left, lines top to bottom.
+        members.sort(key=(lambda b: -(b.x + b.w)) if vertical else (lambda b: b.y))
+        blocks.append(Block(members, angle, vertical, _join_text([b.text for b in members])))
+
+    vertical_chars = sum(len(b.source) for b in blocks if b.vertical)
+    right_to_left = vertical_chars > sum(len(b.source) for b in blocks) / 2
+    tops = {id(bl): bl.bounds() for bl in blocks}
+    blocks.sort(key=lambda bl: tops[id(bl)][1])
+    # Blocks whose tops are within half a line of each other are one row, read across.
+    rows, row = [], []
+    for bl in blocks:
+        r = tops[id(bl)]
+        if row and r[1] - tops[id(row[0])][1] > 0.5 * min(b.size for b in row[0].boxes):
+            rows.append(row)
+            row = []
+        row.append(bl)
+    if row:
+        rows.append(row)
+    ordered = []
+    for row in rows:
+        row.sort(key=lambda bl: -(tops[id(bl)][0] + tops[id(bl)][2]) if right_to_left else tops[id(bl)][0])
+        ordered += row
+    return ordered
+
+
+class ImageTranslator:
+    """Translates the blocks of one image at a time on llama-server's image slot."""
+
+    NUMBERED = re.compile(r"^\s*(\d+)\s*[.)．、:：]\s*(.*)$")
+    EMPHASIS = re.compile(r"(\*{1,2})([^*\n]+?)\1")
+    NOTE = re.compile(r"\s*[(（\[](?:(?:TL|translator'?s?|translation)\s*)?notes?\b.*$", re.I)
+
+    def __init__(self, cfg, port):
+        self.cfg = cfg
+        t = cfg["translate"]
+        self.m = m = t["models"][t["model"]]
+        self.port = port
+        # For its _clean() and vntl's raw prompt format; never started as a thread.
+        self.tr = core.Translator(cfg, port, core.Sink())
+        # Brackets in images are text (【限定】, [第2話]); only explicit notes go.
+        self.tr.strip_notes = False
+        self.context_lines = t["context_lines"]
+        if "image_prompt" in m:
+            self.fmt, self.system = m["image_prompt"], m.get("image_system")
+        elif m.get("prompt") and not m.get("system") and not m.get("image_system"):
+            # Instruction-in-the-turn models (hymt): their own prompt around the list.
+            self.fmt, self.system = m["prompt"], None
+        else:
+            self.fmt, self.system = "{text}", m.get("image_system") or cfg["image"]["system"]
+        self.slot = None
+
+    def _pick_slot(self):
+        """The last slot, when the server has more than one; any otherwise."""
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/props", timeout=5) as r:
+                n = json.load(r).get("total_slots", 1)
+        except (OSError, ValueError):
+            n = 1
+        return n - 1 if n > 1 else -1
+
+    def translate(self, texts):
+        with _translate_lock:
+            if self.slot is None:
+                self.slot = self.tr.slot = self._pick_slot()
+            if self.m["style"] == "vntl":
+                return self._one_by_one(texts, [])
+            out, history = [], []
+            for chunk in self._chunks(texts):
+                got = self._numbered(chunk, history)
+                if got is None:
+                    dlog(f"numbered list didn't come back whole; {len(chunk)} blocks one by one")
+                    got = self._one_by_one(chunk, history)
+                history = list(zip(chunk, got))
+                out += got
+            return out
+
+    @staticmethod
+    def _chunks(texts):
+        chunk, n = [], 0
+        for t in texts:
+            if chunk and n + len(t) > CHUNK_CHARS:
+                yield chunk
+                chunk, n = [], 0
+            chunk.append(t)
+            n += len(t)
+        if chunk:
+            yield chunk
+
+    @staticmethod
+    def _listed(texts):
+        return "\n".join(f"{i}. {t}" for i, t in enumerate(texts, 1))
+
+    def _numbered(self, texts, history):
+        msgs = [{"role": "system", "content": self.system}] if self.system else []
+        if history:
+            msgs += [{"role": "user", "content": self.fmt.format(text=self._listed([s for s, _ in history]))},
+                     {"role": "assistant", "content": self._listed([t for _, t in history])}]
+        msgs.append({"role": "user", "content": self.fmt.format(text=self._listed(texts))})
+        chars = sum(len(t) for t in texts)
+        raw = core.chat(self.port, self.m, msgs, max_tokens=64 + 4 * chars + 8 * len(texts),
+                        slot=self.slot, timeout=120)
+        dlog("image translation:\n" + raw)
+        got, last = {}, None
+        for line in raw.strip().splitlines():
+            if m := self.NUMBERED.match(line):
+                last = int(m[1])
+                got[last] = m[2].strip()
+            elif not line.strip():
+                # Whatever follows a blank line is a translator's note, not more of the item.
+                last = None
+            elif last is not None:
+                got[last] += " " + line.strip()
+        if sorted(got) != list(range(1, len(texts) + 1)) or not all(got.values()):
+            return None
+        return [self._clean(got[i]) for i in range(1, len(texts) + 1)]
+
+    def _clean(self, out):
+        # Markdown emphasis means nothing drawn into an image.
+        return self.tr._clean(self.NOTE.sub("", self.EMPHASIS.sub(r"\2", out)))
+
+    def _one_by_one(self, texts, history):
+        out = []
+        history = [(None, s, t) for s, t in history]
+        for text in texts:
+            if self.m["style"] == "vntl":
+                t = self.tr.translate(text, history[-self.context_lines:])
+            else:
+                msgs = [{"role": "system", "content": self.system}] if self.system else []
+                for _, s, tr in history[-self.context_lines:]:
+                    msgs += [{"role": "user", "content": self.fmt.format(text=s)},
+                             {"role": "assistant", "content": tr}]
+                msgs.append({"role": "user", "content": self.fmt.format(text=text)})
+                t = self._clean(core.chat(self.port, self.m, msgs, max_tokens=64 + 4 * len(text),
+                                             stop=["\n\n"], slot=self.slot, timeout=120))
+                # The system prompt asks for a numbered list; a lone block may still get a "1.".
+                if m := self.NUMBERED.match(t):
+                    t = m[2].strip()
+            out.append(t)
+            history.append((None, text, t))
+        return out
+
+
+def _mask(shape, quads):
+    m = np.zeros(shape[:2], np.uint8)
+    cv2.fillPoly(m, [np.round(q).astype(np.int32) for q in quads], 255)
+    return m
+
+
+def _grow(b, pad):
+    """b's quad pushed out by pad pixels on every side."""
+    c = b.quad.mean(0)
+    out = []
+    for p in b.quad:
+        d = p - c
+        n = np.hypot(*d)
+        out.append(p + d / n * pad * math.sqrt(2) if n else p)
+    return np.array(out, np.float32)
+
+
+def erase(cfg, rgba, blocks):
+    """Paints out the blocks' text (and furigana) in place: flat surroundings are filled with their
+    median colour, the rest inpainted. Sets each block's bg and ink colours."""
+    max_std = cfg["image"]["fill_max_std"]
+    H, W = rgba.shape[:2]
+    orig = rgba.copy()
+    areas = [(bl, b, _grow(b, 2 + 0.12 * b.short), b in bl.ruby) for bl in blocks for b in (*bl.boxes, *bl.ruby)]
+    all_text = _mask(rgba.shape, [q for _, _, q, _ in areas])
+    hard = np.zeros((H, W), np.uint8)
+    colours = collections.defaultdict(lambda: ([], []))
+    for bl, b, q, ruby in areas:
+        r = max(3, int(0.2 * b.short))
+        x0, y0 = np.maximum(np.floor(q.min(0)).astype(int) - r - 1, 0)
+        x1, y1 = np.minimum(np.ceil(q.max(0)).astype(int) + r + 2, (W, H))
+        if x1 <= x0 or y1 <= y0:
+            continue
+        m = _mask((y1 - y0, x1 - x0), [q - (x0, y0)])
+        inside = m > 0
+        if not inside.any():
+            continue
+        ring = (cv2.dilate(m, np.ones((2 * r + 1, 2 * r + 1), np.uint8)) > 0) & (all_text[y0:y1, x0:x1] == 0)
+        win = orig[y0:y1, x0:x1]
+        px = win[inside][:, :3].astype(np.float32)
+        if ring.sum() >= 8:
+            ring_px = win[ring]
+            bg = np.median(ring_px, 0)
+            flat = ring_px[:, :3].std(0).max() <= max_std
+        else:
+            bg = np.median(win[inside], 0)
+            flat = False
+        if flat:
+            rgba[y0:y1, x0:x1][inside] = bg.astype(np.uint8)
+        else:
+            hard[y0:y1, x0:x1] |= m
+        if not ruby:
+            bgs, inks = colours[id(bl)]
+            bgs.append(bg)
+            # The original ink: the pixels least like the background.
+            d = np.abs(px - bg[:3]).sum(1)
+            inks.append(np.median(px[d >= np.percentile(d, 85)], 0))
+    for bl in blocks:
+        bgs, inks = colours[id(bl)]
+        if not bgs:
+            continue
+        bl.bg = tuple(int(v) for v in np.median(bgs, 0)[:3])
+        ink = np.median(inks, 0)
+        if np.abs(ink - bl.bg).sum() < 120:
+            lum = 0.299 * bl.bg[0] + 0.587 * bl.bg[1] + 0.114 * bl.bg[2]
+            ink = np.zeros(3) if lum > 128 else np.full(3, 255)
+        bl.ink = tuple(int(v) for v in ink)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(hard)
+    for x, y, w, h, _ in stats[1:n]:
+        _inpaint(rgba, hard, x, y, w, h)
+
+
+def _inpaint(rgba, hard, x, y, w, h):
+    """Inpaints one masked region. Telea's cost grows with the mask's thickness, and what it fills in
+    is smooth anyway, so thick regions are done scaled down."""
+    H, W = hard.shape
+    pad = max(8, min(w, h) // 4)
+    x0, y0, x1, y1 = max(x - pad, 0), max(y - pad, 0), min(x + w + pad, W), min(y + h + pad, H)
+    win, mask = rgba[y0:y1, x0:x1, :3], hard[y0:y1, x0:x1]
+    scale = min(1.0, INPAINT_THICKNESS / min(w, h))
+    if scale < 1:
+        size = (max(1, round((x1 - x0) * scale)), max(1, round((y1 - y0) * scale)))
+        small = cv2.inpaint(cv2.resize(win, size, interpolation=cv2.INTER_AREA),
+                            cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST), 3, cv2.INPAINT_TELEA)
+        filled = cv2.resize(small, (x1 - x0, y1 - y0), interpolation=cv2.INTER_LINEAR)
+    else:
+        filled = cv2.inpaint(np.ascontiguousarray(win), mask, 3, cv2.INPAINT_TELEA)
+    win[mask > 0] = filled[mask > 0]
+
+
+def ensure_qt():
+    """Fonts need a QGuiApplication; without one (standalone, no window) an offscreen one."""
+    if QtGui.QGuiApplication.instance() is None:
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        ensure_qt.app = QtGui.QGuiApplication([])
+
+
+def _layout(font, text, w, flags):
+    """Height and width the text takes wrapped at width w."""
+    r = QtGui.QFontMetricsF(font).boundingRect(QtCore.QRectF(0, 0, w, 1e6), flags, text)
+    return r.width(), r.height()
+
+
+def _fit(font, text, w, h, max_px, flags, min_px=MIN_FONT_PX):
+    """Largest pixel size (or None) at which text wraps into w×h."""
+    lo, hi, best = min_px, max(min_px, int(max_px)), None
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        font.setPixelSize(mid)
+        tw, th = _layout(font, text, w, flags)
+        if tw <= w + 0.5 and th <= h + 0.5:
+            best, lo = mid, mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
+def _room(rect, others, W, H):
+    """Free space (left, right, up, down) around an axis-aligned rect before other text or the
+    image edge."""
+    x, y, w, h = rect
+    left, right, up, down = x, W - (x + w), y, H - (y + h)
+    for ox, oy, ow, oh in others:
+        if ox < x + w and ox + ow > x and oy < y + h and oy + oh > y:
+            # Overlapping already: no growing towards it at all.
+            dx, dy = ox + ow / 2 - (x + w / 2), oy + oh / 2 - (y + h / 2)
+            if abs(dx) / w >= abs(dy) / h:
+                left, right = (left, 0) if dx > 0 else (0, right)
+            else:
+                up, down = (up, 0) if dy > 0 else (0, down)
+        elif oy < y + h and oy + oh > y:
+            if ox + ow <= x:
+                left = min(left, x - (ox + ow))
+            else:
+                right = min(right, ox - (x + w))
+        elif ox < x + w and ox + ow > x:
+            if oy + oh <= y:
+                up = min(up, y - (oy + oh))
+            else:
+                down = min(down, oy - (y + h))
+    return max(left, 0), max(right, 0), max(up, 0), max(down, 0)
+
+
+def _unoverlap(rect, others):
+    """rect cut back to the middle of any overlap with others, on the side it overlaps most."""
+    x, y, w, h = rect
+    for ox, oy, ow, oh in others:
+        ix = min(x + w, ox + ow) - max(x, ox)
+        iy = min(y + h, oy + oh) - max(y, oy)
+        if ix <= 0 or iy <= 0 or (ix >= w and iy >= h):
+            continue
+        # Cut across the thinner overlap: side by side → x, stacked → y.
+        if ix / w <= iy / h:
+            if ox > x:
+                w -= ix / 2
+            else:
+                x, w = x + ix / 2, w - ix / 2
+        else:
+            if oy > y:
+                h -= iy / 2
+            else:
+                y, h = y + iy / 2, h - iy / 2
+    return x, y, w, h
+
+
+def draw(cfg, img, blocks, others):
+    """Draws each block's translation into its place on the QImage. others: [x, y, w, h] of all
+    text in the image, which text that doesn't fit may grow up to but not into."""
+    im = cfg["image"]
+    family = im["font"] or cfg["overlay"]["font"]
+    W, H = img.width(), img.height()
+    p = QtGui.QPainter(img)
+    p.setRenderHints(QtGui.QPainter.RenderHint.Antialiasing | QtGui.QPainter.RenderHint.TextAntialiasing)
+    A, T = QtCore.Qt.AlignmentFlag, QtCore.Qt.TextFlag
+    turn_by = {"cw": 90, "ccw": -90}.get(im["vertical_rotation"], 0)
+    for bl in blocks:
+        if not bl.translation:
+            continue
+        size = float(np.median([b.size for b in bl.boxes]))
+        pad = 0.1 * size
+        x, y, w, h = bl.frame_rect()
+        x, y, w, h = x - pad, y - pad, w + 2 * pad, h + 2 * pad
+        own = bl.bounds()
+        rest = [o for o in others if o != own]
+        if bl.angle == 0:
+            x0, y0 = max(x, 0), max(y, 0)
+            x, y, w, h = _unoverlap((x0, y0, min(x + w, W) - x0, min(y + h, H) - y0), rest)
+        if w < 2 or h < 2:
+            continue
+        turn = turn_by if bl.vertical else 0
+        align = A.AlignHCenter
+        if not bl.vertical and len(bl.boxes) > 1:
+            lefts = [b.x for b in bl.boxes]
+            rights = [b.x + b.w for b in bl.boxes]
+            if np.std(lefts) < 0.25 * size < np.std(rights):
+                align = A.AlignLeft
+        flags = int(align | A.AlignVCenter) | int(T.TextWordWrap)
+        font = QtGui.QFont(family)
+        font.setWeight(QtGui.QFont.Weight.Bold if im["bold"] else QtGui.QFont.Weight.Normal)
+        max_px = size * 0.85
+
+        def fit(w, h, min_px=MIN_FONT_PX):
+            return _fit(font, bl.translation, *((h, w) if turn else (w, h)), max_px, flags, min_px)
+
+        px = fit(w, h)
+        if px is None and bl.angle == 0:
+            # Grow into the free space around it, along the text first, by up to its own size.
+            left, right, up, down = _room((x, y, w, h), rest, W, H)
+            along_x = not (bl.vertical and turn)
+            for grow_x in (along_x, not along_x):
+                if px is not None:
+                    break
+                if grow_x:
+                    d = min(left, right, w / 2)
+                    x, w = x - d, w + 2 * d
+                else:
+                    d = min(up, down, h / 2)
+                    y, h = y - d, h + 2 * d
+                px = fit(w, h)
+        if px is None:
+            px = fit(w, h, 6) or 6
+        font.setPixelSize(px)
+        cx, cy = _rot(x + w / 2, y + h / 2, bl.angle)
+        if turn:
+            w, h = h, w
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(bl.angle + turn)
+        rect = QtCore.QRectF(-w / 2, -h / 2, w, h)
+        p.setFont(font)
+        ink = QtGui.QColor(*bl.ink) if bl.ink else QtGui.QColor("black")
+        bg = QtGui.QColor(*bl.bg) if bl.bg else QtGui.QColor("white")
+        o = max(1.0, px / 12)
+        p.setPen(bg)
+        for dx, dy in ((-o, 0), (o, 0), (0, -o), (0, o), (-o, -o), (o, o), (-o, o), (o, -o)):
+            p.drawText(rect.translated(dx, dy), flags, bl.translation)
+        p.setPen(ink)
+        p.drawText(rect, flags, bl.translation)
+        p.restore()
+    p.end()
+
+
+def load(data):
+    """Image bytes (any format Pillow reads) as an RGBA array, EXIF orientation applied."""
+    with Image.open(io.BytesIO(data)) as im:
+        im.seek(0)
+        return np.array(ImageOps.exif_transpose(im).convert("RGBA"))
+
+
+def translate_image(data, cfg, port):
+    """Image bytes -> Result with the translated image as PNG. Needs a QGuiApplication."""
+    t0 = time.time()
+    rgba = load(data)
+    h, w = rgba.shape[:2]
+    # Transparent areas read as white, as most viewers show them.
+    a = rgba[:, :, 3:4].astype(np.float32) / 255
+    rgb = (rgba[:, :, :3] * a + 255 * (1 - a)).astype(np.uint8)
+    boxes = ocr(cfg, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+    t_ocr = time.time() - t0
+    im = cfg["image"]
+    skip = set(cfg["translate"]["skip_languages"])
+    kept = [b for b in boxes if b.score >= im["min_score"]]
+    for b in boxes:
+        if b.score < im["min_score"]:
+            dlog(f"low score {b.score:.2f} {b.text!r}")
+    furi = _furigana(kept)
+    boxes_kept = kept
+    kept = [b for i, b in enumerate(kept) if i not in furi]
+    left = [b for b in kept if not wants_translation(b.text, skip)]
+    blocks = group([b for b in kept if wants_translation(b.text, skip)], left)
+    owner = {id(b): bl for bl in blocks for b in bl.boxes}
+    for i, base in furi.items():
+        if bl := owner.get(id(base)):
+            bl.ruby.append(boxes_kept[i])
+    for bl in blocks:
+        dlog(f"block {'V' if bl.vertical else 'H'} {bl.angle:+.0f}° {bl.bounds()} {bl.source!r}")
+    if blocks:
+        tr = ImageTranslator(cfg, port)
+        for bl, out in zip(blocks, tr.translate([bl.source for bl in blocks])):
+            bl.translation = out
+            log(f"  {bl.source} -> {out}")
+    t_tr = time.time() - t0 - t_ocr
+    todo = [bl for bl in blocks if bl.translation]
+    erase(cfg, rgba, todo)
+    qimg = QtGui.QImage(rgba.data, w, h, 4 * w, QtGui.QImage.Format.Format_RGBA8888).copy()
+    draw(cfg, qimg, todo, [bl.bounds() for bl in blocks] + [_bounds([b.quad]) for b in left])
+    buf = QtCore.QBuffer()
+    buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
+    qimg.save(buf, "PNG")
+    log(f"image {w}×{h}: {len(boxes)} boxes, {len(blocks)} blocks; OCR {t_ocr:.1f}s, "
+        f"translation {t_tr:.1f}s, total {time.time() - t0:.1f}s")
+    return Result(bytes(buf.data()), w, h, [
+        {"box": bl.bounds(), "quads": [b.quad.round(1).tolist() for b in bl.boxes], "vertical": bl.vertical,
+         "source": bl.source, "translation": bl.translation} for bl in blocks])
+
+
+def read_source(src):
+    if src == "-":
+        return sys.stdin.buffer.read()
+    try:
+        with open(src, "rb") as f:
+            return f.read()
+    except OSError as e:
+        raise SystemExit(f"can't read {src}: {e.strerror}")
+
+
+def run_standalone(cfg, src, output, lock):
+    """Translates one image with a llama-server of its own (or one already on the port), stopping
+    it and releasing the instance lock as soon as the translation is done."""
+    data = read_source(src)
+    if not cfg["translate"]["enabled"]:
+        raise SystemExit("translation is disabled")
+    try:
+        Image.open(io.BytesIO(data)).verify()
+    except (Image.UnidentifiedImageError, OSError, SyntaxError):
+        raise SystemExit(f"{src}: not an image format Pillow can read")
+    ensure_qt()
+    tm = cfg["translate"]["models"][cfg["translate"]["model"]]
+    log(f"translator {cfg['translate']['model']}")
+    server = core.LlamaServer(cfg, tm)
+    try:
+        res = translate_image(data, cfg, server.port)
+    except OSError as e:
+        raise SystemExit(f"image translation failed: {e}")
+    finally:
+        server.stop()
+        lock.close()
+    with open(output, "wb") as f:
+        f.write(res.png)
+    log(f"wrote {output}")

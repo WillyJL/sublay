@@ -4,12 +4,19 @@ version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy",
+    "onnxruntime",
+    "opencv-python-headless",
+    # AVIF support.
+    "pillow>=11.3",
     "PyQt6",
+    "rapidocr",
     "transcribe-cpp",
 ]
 
 [tool.uv]
 package = false
+# rapidocr wants opencv-python, which bundles its own Qt and clashes with PyQt6.
+override-dependencies = ["opencv-python ; sys_platform == 'never'"]
 
 [tool.uv.sources]
 transcribe-cpp = { path = "vendor/transcribe.cpp/bindings/python", editable = true }

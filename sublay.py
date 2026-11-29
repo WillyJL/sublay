@@ -7,9 +7,9 @@ import sys
 from modules import config, core
 
 
-def single_instance():
-    """Exit if another instance holds the lock. The kernel drops it when the process dies,
-    so a crash never leaves a stale lock behind."""
+def single_instance(wait=False):
+    """Exit (or with wait, block until it's free) if another instance holds the lock. The kernel
+    drops it when the process dies, so a crash never leaves a stale lock behind."""
     run_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/sublay-{os.getuid()}"
     os.makedirs(run_dir, mode=0o700, exist_ok=True)
     f = open(os.path.join(run_dir, "sublay.lock"), "a+")
@@ -17,7 +17,11 @@ def single_instance():
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         f.seek(0)
-        sys.exit(f"sublay is already running (pid {f.read().strip() or '?'})")
+        holder = f.read().strip() or "?"
+        if not wait:
+            sys.exit(f"sublay is already running (pid {holder})")
+        core.log(f"waiting for the running sublay (pid {holder}) to finish")
+        fcntl.flock(f, fcntl.LOCK_EX)
     f.truncate(0)
     f.write(str(os.getpid()))
     f.flush()
@@ -46,6 +50,8 @@ def main():
     mode = modes.add_mutually_exclusive_group()
     mode.add_argument("--live", action="store_true", help="live subtitles of system audio in an overlay (default)")
     mode.add_argument("--subs", metavar="MEDIA", help="subtitle a media file offline (see --subs-mode)")
+    mode.add_argument("--image", metavar="SRC",
+                      help="translate the text in an image file (- for stdin)")
     mode.add_argument("--fetch", nargs="*", metavar="KEY",
                       help="download the selected VAD/STT/translator models, the given model keys, or all")
 
@@ -57,8 +63,9 @@ def main():
     subs.add_argument("--subs-mode", choices=["file", "embed", "burn"],
                       help="file: write subtitle files next to MEDIA (default); embed: copy MEDIA with "
                            "subtitle tracks added; burn: re-encode MEDIA's video with subtitles rendered in")
-    subs.add_argument("-o", "--subs-output", metavar="PATH",
-                      help="output path; default MEDIA.LANG.FORMAT, MEDIA.subbed.EXT or MEDIA.burned.EXT")
+    shared.add_argument("-o", "--output", "--subs-output", "--image-output", metavar="PATH",
+                        help="--subs: output path, default MEDIA.LANG.FORMAT, MEDIA.subbed.EXT or "
+                             "MEDIA.burned.EXT; --image: write the translated image here (PNG)")
     subs.add_argument("--subs-track", choices=["translation", "source", "combined", "all"],
                       help="what to write, embed or burn (all: every track, not for burn); default from config, "
                            "else all, or combined for burn")
@@ -71,13 +78,17 @@ def main():
 
     if args.subs is None and used("subs_"):
         ap.error("--subs-* options need --subs")
-    if (args.subs is not None or args.fetch is not None) and used("live_"):
+    if (args.subs is not None or args.fetch is not None or args.image is not None) and used("live_"):
         ap.error("--live-* options need --live (or no mode)")
+    if args.output is not None and args.subs is None and args.image is None:
+        ap.error("-o needs --subs or --image")
+    if args.image is not None and args.output is None:
+        ap.error("--image needs -o for now")
     if args.subs_format and args.subs_mode not in (None, "file"):
         ap.error("--subs-format only applies to --subs-mode file")
 
-    lock = single_instance()  # held until exit
     core.DEBUG = args.debug
+    lock = single_instance(wait=args.image is not None)  # held until exit
     if args.stt:
         cfg["stt"]["model"] = args.stt
     if args.stt_context is not None:
@@ -99,10 +110,14 @@ def main():
         from modules.fetch import fetch
         fetch(cfg, args.fetch)
         return
+    if args.image is not None:
+        from modules import image
+        image.run_standalone(cfg, args.image, args.output, lock)
+        return
     core.load_tc(args.verbose)
     if args.subs is not None:
         from modules import subtitles
-        subtitles.run(cfg, args.subs_mode or "file", args.subs, args.subs_output, args.subs_track, args.subs_format)
+        subtitles.run(cfg, args.subs_mode or "file", args.subs, args.output, args.subs_track, args.subs_format)
     else:
         from modules import overlay
         overlay.run(cfg)

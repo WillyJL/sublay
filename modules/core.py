@@ -623,6 +623,10 @@ class LlamaServer:
                 self.proc.kill()
 
 
+# Subtitles keep their own llama-server slot, so its prompt cache survives image jobs.
+SUBTITLE_SLOT = 0
+
+
 class Translator(threading.Thread):
     def __init__(self, cfg, port, sink):
         super().__init__(daemon=True)
@@ -635,6 +639,7 @@ class Translator(threading.Thread):
         self.strip_notes = self.m.get("strip_notes", t["strip_notes"])
         self.unwrap_asterisks = self.m.get("unwrap_asterisks", t["unwrap_asterisks"])
         self.port = port
+        self.slot = SUBTITLE_SLOT
         self.sink = sink
         self.cv = threading.Condition()
         self.finals = collections.deque()
@@ -769,7 +774,7 @@ class Translator(threading.Thread):
                 for _, ja, en in history)
             prompt += (f"<|start_header_id|>Japanese<|end_header_id|>\n\n{text}<|eot_id|>"
                        "<|start_header_id|>English<|end_header_id|>\n\n")
-            out = chat(self.port, self.m, prompt=prompt, stop=["<|eot_id|>"], abort=abort, slot=SUBTITLE_SLOT)
+            out = chat(self.port, self.m, prompt=prompt, stop=["<|eot_id|>"], abort=abort, slot=self.slot)
         else:
             fmt = self.m.get("prompt", "{text}")
             system = self.m.get("system")
@@ -782,12 +787,8 @@ class Translator(threading.Thread):
                          {"role": "assistant", "content": self._as_context(en)}]
             msgs.append({"role": "user", "content": fmt.format(text=text)})
             # Some models append translator's notes after a blank line.
-            out = chat(self.port, self.m, msgs, stop=["\n\n"], abort=abort, slot=SUBTITLE_SLOT)
+            out = chat(self.port, self.m, msgs, stop=["\n\n"], abort=abort, slot=self.slot)
         return None if out is None else self._clean(out)
-
-
-# Subtitles keep their own llama-server slot, so its prompt cache survives image jobs.
-SUBTITLE_SLOT = 0
 
 
 def chat(port, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=None, slot=-1, timeout=30):
