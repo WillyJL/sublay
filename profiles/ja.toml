@@ -4,7 +4,7 @@
 gate = true
 
 [stt]
-model = "cohere"
+model = "qwen3asr"
 # Exact-match outputs to discard (whisper hallucinates these on music/silence).
 drop = [
     "ご視聴ありがとうございました",

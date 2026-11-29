@@ -11,13 +11,13 @@ split_channels = false
 
 [vad]
 model = "silero"
-threshold = 0.25
+threshold = 0.001
 # Silence this long ends a line.
-min_silence_ms = 750
+min_silence_ms = 500
 # Speech before onset that gets kept, so the first syllable isn't clipped.
 preroll_ms = 500
 # Lines shorter than this are dropped (coughs, clicks).
-min_speech_ms = 150
+min_speech_ms = 100
 # Force-split long lines at the quietest point in the last few seconds.
 max_segment_s = 12
 # false: every bit of audio goes to the STT, the VAD only decides where lines split, and
@@ -29,7 +29,7 @@ gate = true
 # noise/silence that the STT would hallucinate on. `--debug` logs each line's peak. 0 = off.
 min_peak = 0.0
 # Max boost applied to quiet audio before VAD (STT always gets the raw audio). 1 = off.
-agc_max_gain = 80
+agc_max_gain = 1
 
 [stt]
 # Auto-detects 30 languages.
@@ -80,7 +80,7 @@ url = "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/main/s
 [lines]
 # A new line shows as a small draft under the current one until it has lasted this long
 # or its final transcription is non-empty, so chuckles and blips don't push text around.
-promote_after_s = 3.0
+promote_after_s = 2.0
 # A finished line not ending in one of `sentence_end` is joined with the next line if that
 # starts within this many seconds; both are re-transcribed and re-translated together. 0 = off.
 merge_gap_s = 2.5
