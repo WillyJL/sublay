@@ -53,8 +53,8 @@ retranslated knowing the lines that follow it.
 
 `--subs-track` picks `translation`, `source`, `combined` (source above translation, styled
 like the overlay) or, except for burning, `all`. By default files and embeds get all of them
-and burning gets combined. Embedding into MP4/MOV/WebM leaves out the combined track and the
-styling, since their subtitle codecs can't carry it. Burning
+and burning gets combined. Embedding into MP4/MOV/WebM drops the styling, since their subtitle
+codecs can't carry it, so combined there is just the two lines stacked. Burning
 re-encodes the video with the source's codec and pixel format, using VAAPI/NVENC when that works, at the lowest quality setting that still
 measures as visually the same as the source (VMAF 95 over a few samples), and copies the audio
 as-is.

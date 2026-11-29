@@ -29,7 +29,7 @@ LANGS = {
 }
 
 MATROSKA = {".mkv", ".mka", ".mks", ".mk3d"}
-# Containers whose subtitle codecs can't carry styling: no combined track, other tracks plain.
+# Containers whose subtitle codecs can't carry styling, so every track goes in plain.
 UNSTYLED = {".mp4": "mov_text", ".m4v": "mov_text", ".mov": "mov_text", ".webm": "webvtt"}
 
 SOFTWARE = {
@@ -567,10 +567,6 @@ def run(cfg, mode, media, output, track, fmt=None):
         if suffix not in MATROSKA and suffix not in UNSTYLED:
             raise SystemExit(f"can't embed subtitles in {suffix or 'that'}; use .mkv, .mp4, .mov or .webm")
         tracks = TRACKS if track == "all" else (track,)
-        if suffix not in MATROSKA:
-            if track == "combined":
-                raise SystemExit(f"{suffix} subtitles can't be styled, so there's no combined track; use .mkv")
-            tracks = tuple(t for t in tracks if t != "combined")
         if not translating:
             tracks = ("source",)
     else:
