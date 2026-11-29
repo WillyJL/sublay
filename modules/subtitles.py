@@ -158,7 +158,7 @@ def build_cues(lines, s):
         tr = line.tr or line.src
         longest = max(_width(tr), _width(line.src))
         n = max(math.ceil(dur / s["max_cue_s"]), math.ceil(longest / s["max_cue_chars"]), 1)
-        n = max(1, min(n, int(dur / s["min_cue_s"])))
+        n = max(1, min(n, int(dur / s["min_cue_s"]), _width(line.src) // s["min_cue_chars"]))
         while n > 1:
             cuts = _cuts(start, end, pieces, n)
             fracs = [f for _, f in cuts]

@@ -194,6 +194,9 @@ translation_language = "en"
 max_cue_s = 7
 max_cue_chars = 84
 min_cue_s = 1.2
+# Never split into parts with less source text than this (same units), however long the
+# line lasts: slow speech without timestamps would otherwise come out a few characters a cue.
+min_cue_chars = 24
 # Cues stay up this long after speech ends, unless the next one starts first.
 linger_s = 0.4
 # After transcribing everything, retranslate each line with this many following lines as
