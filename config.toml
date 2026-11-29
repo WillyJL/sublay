@@ -259,7 +259,9 @@ bold = true
 # Screenshot command for region selection, {out} = the PNG to write; [] = the first of
 # spectacle, grim, gnome-screenshot that's installed. It must capture the whole desktop.
 capture = []
-# For models without image_system / image_prompt of their own.
+# For models without image_system / image_prompt of their own. A translate model can set
+# image_system (its system prompt for images) or image_prompt (the user turn, {text} = the
+# numbered list); models that only have a `prompt` reuse it around the list.
 system = "You translate text found in an image (comics, games, screenshots, ads) into natural, idiomatic English. The user sends a numbered list of text blocks in reading order; reply with the same numbers, one translated block per line, nothing else. Keep names consistent, keep colloquialisms, slang and vulgarity as they are; never soften, censor, or comment. Keep each translation about as short as the original so it fits where the original was."
 
 [image.models.ppocrv6_det]

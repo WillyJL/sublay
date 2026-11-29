@@ -1,7 +1,8 @@
 # sublay
 
 Live subtitles + English translation of system audio, as a click-through overlay, or offline
-for media files. Fully local.
+for media files; and translation of the text in images, from the screen, clipboard or browser.
+Fully local.
 
 parec (default sink monitor) → Silero VAD → transcribe.cpp (Vulkan) → llama-server (Vulkan) → PyQt6 overlay (XWayland)
 
@@ -63,6 +64,39 @@ Defaults are under `[subtitles]` in `config.toml`.
 Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in
 `profiles/` override just the parts that differ;
 `./sublay.py -p NAME --fetch` fetches a profile's models.
+
+### Text in images
+
+Text in an image is found and read on the CPU (PP-OCR via onnxruntime), translated by the same
+llama-server as the subtitles, erased and drawn back in English. Furigana are erased with
+their text, and text the OCR isn't sure about (most sound effects) is left alone.
+
+```sh
+./sublay.py --image page.png               # show it translated in a window
+./sublay.py --image page.png -o out.png    # write the translated image instead
+./sublay.py --image -                      # read the image from stdin
+./sublay.py --image clip                   # the image on the clipboard
+./sublay.py --image region                 # drag over part of the screen; the result covers it
+```
+
+With a live instance running, `--image` hands the image to it and returns at once; otherwise
+it starts llama-server itself, translates, and stops it again. If another sublay holds the GPU
+(`--subs`, or live mode still loading), it waits for it, and goes to live mode as soon as that
+answers. Bind these to keys in your desktop if you want shortcuts; sublay has no global
+keybinds.
+
+In the window, click or Space toggles the original, hovering a text shows it and its
+translation, the right-click menu copies the image or text or saves it, and Esc or Q closes.
+Region mode takes a screenshot with spectacle, grim or gnome-screenshot (`[image] capture`
+for something else) and places the window right over the selected area.
+
+Live mode adds a tray icon with *Translate clipboard image*, *Translate region…*, *Hide
+subtitles* and *Quit*. Images translate on a second llama-server slot, so subtitles keep
+going meanwhile, a little slower.
+
+`--fetch` gets the OCR models and LaMa (for erasing text from busy backgrounds; ~200 MB,
+skipped with `[image] inpaint = "fill"`). Only Japanese is tuned and tested; the `ru` profile
+switches to a Cyrillic recognizer. OCR, erasing and drawing settings are under `[image]`.
 
 ### Browser extension
 
