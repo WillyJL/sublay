@@ -245,8 +245,11 @@ ocr_rec = "ppocrv6_rec"
 # Recognized text scoring below this (0-1) is left alone; also drops most stylized sound effects.
 min_score = 0.6
 # Erasing the original text: a box whose surroundings vary less than this (per-channel std,
-# 0-255) is filled with their median colour.
+# 0-255) is filled with their median colour, the rest is inpainted.
 fill_max_std = 12
+# Inpainting: "auto" = LaMa (image.models.lama) if fetched, else OpenCV's (smears on detailed
+# backgrounds); "fill" = never LaMa; "lama" = LaMa for every box, flat backgrounds too.
+inpaint = "auto"
 # Vertical text: the English is turned "cw" or "ccw" to run along the column, or "none" to
 # lay it horizontally in the column's space.
 vertical_rotation = "cw"
@@ -268,6 +271,11 @@ url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP
 # PP-OCRv6 recognition: Chinese, Japanese, English and Latin-script languages.
 file = "models/PP-OCRv6_rec_medium.onnx"
 url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_medium.onnx"
+
+[image.models.lama]
+# Big-LaMa inpainting (fixed 512×512 input), for erasing text from busy backgrounds.
+file = "models/lama_fp32.onnx"
+url = "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
 
 [image.models.ppocrv5_cyrillic_rec]
 # PP-OCRv5 recognition for Cyrillic scripts (PP-OCRv6 doesn't cover them).

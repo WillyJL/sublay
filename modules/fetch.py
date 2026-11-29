@@ -11,6 +11,8 @@ def fetch(cfg, keys):
     if not keys:
         keys = [cfg["vad"]["model"], cfg["stt"]["model"], cfg["translate"]["model"],
                 cfg["image"]["ocr_det"], cfg["image"]["ocr_rec"]]
+        if cfg["image"]["inpaint"] != "fill":
+            keys.append("lama")
     elif keys == ["all"]:
         keys = list(models)
     for key in keys:

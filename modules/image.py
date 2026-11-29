@@ -469,11 +469,15 @@ def erase(cfg, rgba, blocks):
     """Paints out the blocks' text (and furigana) in place: flat surroundings are filled with their
     median colour, the rest inpainted. Sets each block's bg and ink colours."""
     max_std = cfg["image"]["fill_max_std"]
+    lama = _lama(cfg)
+    always_lama = lama is not None and cfg["image"]["inpaint"] == "lama"
     H, W = rgba.shape[:2]
     orig = rgba.copy()
+    # Small text gets OpenCV's inpainting on its glyphs, which is fine for thin strokes; LaMa is
+    # for large text, where there's real picture to make up.
+    small, big = np.zeros((H, W), np.uint8), np.zeros((H, W), np.uint8)
     areas = [(bl, b, _grow(b, 2 + 0.12 * b.short), b in bl.ruby) for bl in blocks for b in (*bl.boxes, *bl.ruby)]
     all_text = _mask(rgba.shape, [q for _, _, q, _ in areas])
-    hard = np.zeros((H, W), np.uint8)
     colours = collections.defaultdict(lambda: ([], []))
     for bl, b, q, ruby in areas:
         r = max(3, int(0.2 * b.short))
@@ -495,10 +499,13 @@ def erase(cfg, rgba, blocks):
         else:
             bg = np.median(win[inside], 0)
             flat = False
-        if flat:
+        texture = _texture(win[:, :, :3], ring) if not flat else 0.0
+        if flat and not always_lama:
             rgba[y0:y1, x0:x1][inside] = bg.astype(np.uint8)
         else:
-            hard[y0:y1, x0:x1] |= m
+            busy = b.short >= LAMA_MIN_TEXT and texture > LAMA_MIN_TEXTURE
+            to = big if lama is not None and (always_lama or busy) else small
+            to[y0:y1, x0:x1] |= _ink_mask(win[:, :, :3], inside, b.short)
         if not ruby:
             bgs, inks = colours[id(bl)]
             bgs.append(bg)
@@ -515,9 +522,151 @@ def erase(cfg, rgba, blocks):
             lum = 0.299 * bl.bg[0] + 0.587 * bl.bg[1] + 0.114 * bl.bg[2]
             ink = np.zeros(3) if lum > 128 else np.full(3, 255)
         bl.ink = tuple(int(v) for v in ink)
-    n, _, stats, _ = cv2.connectedComponentsWithStats(hard)
+    if big.any():
+        _inpaint_lama(lama, rgba, big)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(small)
     for x, y, w, h, _ in stats[1:n]:
-        _inpaint(rgba, hard, x, y, w, h)
+        _inpaint(rgba, small, x, y, w, h)
+
+
+def _texture(rgb, ring):
+    """How busy the surroundings are: median absolute Laplacian of the ring's pixels. Unlike
+    their colour spread, a few flat areas meeting there (a bar on a background) stay low."""
+    if not ring.any():
+        return np.inf
+    lap = cv2.Laplacian(cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2GRAY), cv2.CV_32F)
+    return float(np.median(np.abs(lap[ring])))
+
+
+def _ink_mask(rgb, inside, size):
+    """The text's own pixels (fill, outline, glow) within a box on a busy background, as a 0/255
+    mask the shape of inside: colours common in the box but rare along its padded edge, which is
+    background. The whole box when that doesn't single anything out."""
+    full = inside.astype(np.uint8) * 255
+    band = max(2, int(0.08 * size))
+    edge = inside & (cv2.erode(full, np.ones((2 * band + 1, 2 * band + 1), np.uint8)) == 0)
+    inner = inside & ~edge
+    if edge.sum() < 16 or inner.sum() < 16:
+        return full
+    px = rgb[inside].astype(np.float32)
+    sample = px[:: max(1, len(px) // 4000)]
+    k = min(INK_CLUSTERS, len(sample))
+    _, _, centers = cv2.kmeans(sample, k, None, (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0),
+                               2, cv2.KMEANS_PP_CENTERS)
+    labels = np.full(inside.shape, -1, np.int32)
+    labels[inside] = np.argmin(((px[:, None, :] - centers[None]) ** 2).sum(2), 1)
+    on_edge = np.bincount(labels[edge], minlength=k) / edge.sum()
+    within = np.bincount(labels[inner], minlength=k) / inner.sum()
+    ink = [c for c in range(k) if within[c] > 0.03 and on_edge[c] < 0.35 * within[c]]
+    if not ink:
+        return full
+    m = np.isin(labels, ink).astype(np.uint8) * 255
+    # Whatever the ink encloses is glyph too: white fill inside a dark outline, whose colour
+    # also runs along the edge.
+    n, parts = cv2.connectedComponents(((m == 0) & inside).astype(np.uint8), connectivity=4)
+    outside = np.unique(parts[edge])
+    m[(parts > 0) & ~np.isin(parts, outside)] = 255
+    # Out to the glow or outline around the strokes, which shares its colour with the background.
+    grow = max(2, int(0.15 * size))
+    m = cv2.dilate(m, np.ones((2 * grow + 1, 2 * grow + 1), np.uint8)) & full
+    return full if m.sum() > 0.8 * full.sum() else m
+
+
+_lama_lock = threading.Lock()
+LAMA_SIZE = 512
+# Boxes at least this many pixels across their text go to LaMa (with inpaint = "auto").
+LAMA_MIN_TEXT = 64
+# ...on surroundings with more texture than this (median |Laplacian|): on flat areas and
+# gradients OpenCV's is as good, and LaMa, among a lot of other text, tends to draw glyph-like
+# scribbles.
+LAMA_MIN_TEXTURE = 2.5
+INK_CLUSTERS = 4
+# Smaller crops lack context and waste LaMa's fixed 512×512 run.
+LAMA_MIN_TILE = 256
+# Larger crops are scaled down further for LaMa than backgrounds stand well.
+LAMA_MAX_TILE = 1024
+
+
+def _lama(cfg):
+    """The LaMa session, or None when [image] inpaint is "fill" or the model isn't fetched."""
+    im = cfg["image"]
+    if im["inpaint"] == "fill" or "lama" not in im["models"]:
+        return None
+    path = ROOT / im["models"]["lama"]["file"]
+    if not path.exists():
+        if im["inpaint"] == "lama":
+            raise SystemExit(f"[image] inpaint is lama but {path.name} is missing; run ./sublay.py --fetch lama")
+        return None
+    with _lama_lock:
+        if getattr(_lama, "session", None) is None:
+            import onnxruntime as ort
+            _lama.session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    return _lama.session
+
+
+def _tiles(x, y, w, h, W, H):
+    """Square LaMa crops covering the rect (x, y, w, h) with context around it, laid along its long
+    side, each as (crop rect, core rect): only the core, which has context all round, is used.
+    Squares, so the text's surroundings aren't squashed going to LaMa's 512×512."""
+    short, long_ = min(w, h), max(w, h)
+    margin = max(16, short // 2)
+    # As long as the text allows, up to LAMA_MAX_TILE: every tile costs a full LaMa run.
+    side = max(LAMA_MIN_TILE, short + 2 * margin, min(LAMA_MAX_TILE, long_ + 2 * margin))
+    margin = min(margin, side // 4)
+    step = side - 2 * margin
+    horizontal = w >= h
+    length = long_
+    n = max(1, math.ceil(length / step))
+    out = []
+    for i in range(n):
+        a = i * step
+        b = length if i == n - 1 else a + step
+        core = (x + a, y, b - a, h) if horizontal else (x, y + a, w, b - a)
+        s = max(side, core[2] + 2 * margin, core[3] + 2 * margin)
+        cx, cy = core[0] + core[2] / 2, core[1] + core[3] / 2
+        x0 = int(min(max(cx - s / 2, 0), max(W - s, 0)))
+        y0 = int(min(max(cy - s / 2, 0), max(H - s, 0)))
+        out.append(((x0, y0, min(int(s), W - x0), min(int(s), H - y0)), core))
+    return out
+
+
+def _inpaint_lama(session, rgba, hard):
+    """Inpaints the masked areas with LaMa. Areas near each other share their crops, so one area's
+    hole is never another's context."""
+    H, W = hard.shape
+    n, _, stats, _ = cv2.connectedComponentsWithStats(hard)
+    if n <= 1:
+        return
+    short = int(np.median([min(w, h) for _, _, w, h, _ in stats[1:n]]))
+    # Lines of one block, and blocks closer than a line, go to LaMa together.
+    near = max(16, short)
+    n, labels = cv2.connectedComponents(cv2.dilate(hard, np.ones((2 * near + 1, 2 * near + 1), np.uint8)))
+    jobs = []
+    for i in range(1, n):
+        ys, xs = np.nonzero((labels == i) & (hard > 0))
+        if len(xs):
+            x, y = int(xs.min()), int(ys.min())
+            jobs += _tiles(x, y, int(xs.max()) - x + 1, int(ys.max()) - y + 1, W, H)
+    src = rgba[:, :, :3].copy()
+    for (x0, y0, cw, ch), (kx, ky, kw, kh) in jobs:
+        crop = src[y0:y0 + ch, x0:x0 + cw]
+        mask = hard[y0:y0 + ch, x0:x0 + cw]
+        if not mask.any():
+            continue
+        img = cv2.resize(crop, (LAMA_SIZE, LAMA_SIZE), interpolation=cv2.INTER_AREA if cw > LAMA_SIZE else cv2.INTER_CUBIC)
+        msk = cv2.resize(mask, (LAMA_SIZE, LAMA_SIZE), interpolation=cv2.INTER_NEAREST)
+        with _lama_lock:
+            out = session.run(None, {
+                "image": (img.transpose(2, 0, 1)[None] / 255).astype(np.float32),
+                "mask": (msk[None, None] > 0).astype(np.float32)})[0][0]
+        out = np.clip(out.transpose(1, 2, 0), 0, 255).astype(np.uint8)
+        out = cv2.resize(out, (cw, ch), interpolation=cv2.INTER_CUBIC)
+        # Only the core's masked pixels: elsewhere in the crop the context was thinner.
+        cx0, cy0 = max(kx - x0, 0), max(ky - y0, 0)
+        cx1, cy1 = min(kx + kw - x0, cw), min(ky + kh - y0, ch)
+        core_mask = mask[cy0:cy1, cx0:cx1] > 0
+        rgba[y0 + cy0:y0 + cy1, x0 + cx0:x0 + cx1, :3][core_mask] = out[cy0:cy1, cx0:cx1][core_mask]
+    dlog(f"LaMa: {len(jobs)} tiles")
 
 
 def _inpaint(rgba, hard, x, y, w, h):
@@ -592,8 +741,9 @@ def _room(rect, others, W, H):
     return max(left, 0), max(right, 0), max(up, 0), max(down, 0)
 
 
-def _unoverlap(rect, others):
-    """rect cut back to the middle of any overlap with others, on the side it overlaps most."""
+def _unoverlap(rect, others, gap):
+    """rect cut back to the middle of any overlap with others (less gap/2, so neighbours' text
+    doesn't run together), on the side it overlaps most."""
     x, y, w, h = rect
     for ox, oy, ow, oh in others:
         ix = min(x + w, ox + ow) - max(x, ox)
@@ -602,15 +752,17 @@ def _unoverlap(rect, others):
             continue
         # Cut across the thinner overlap: side by side → x, stacked → y.
         if ix / w <= iy / h:
+            cut = min(ix / 2 + gap / 2, w / 2)
             if ox > x:
-                w -= ix / 2
+                w -= cut
             else:
-                x, w = x + ix / 2, w - ix / 2
+                x, w = x + cut, w - cut
         else:
+            cut = min(iy / 2 + gap / 2, h / 2)
             if oy > y:
-                h -= iy / 2
+                h -= cut
             else:
-                y, h = y + iy / 2, h - iy / 2
+                y, h = y + cut, h - cut
     return x, y, w, h
 
 
@@ -635,7 +787,7 @@ def draw(cfg, img, blocks, others):
         rest = [o for o in others if o != own]
         if bl.angle == 0:
             x0, y0 = max(x, 0), max(y, 0)
-            x, y, w, h = _unoverlap((x0, y0, min(x + w, W) - x0, min(y + h, H) - y0), rest)
+            x, y, w, h = _unoverlap((x0, y0, min(x + w, W) - x0, min(y + h, H) - y0), rest, 0.3 * size)
         if w < 2 or h < 2:
             continue
         turn = turn_by if bl.vertical else 0
