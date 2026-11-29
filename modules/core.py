@@ -278,6 +278,8 @@ class Transcriber(threading.Thread):
         s = cfg["stt"]
         self.lang = s["models"][s["model"]].get("language") or None
         self.run_opts = s["models"][s["model"]].get("run", {})
+        if s["context"]:
+            self.run_opts = {"prompt": s["context"], **self.run_opts}
         self.interval = s["partial_interval_ms"] / 1000
         self.drop = set(s.get("drop", []))
         ln = cfg["lines"]

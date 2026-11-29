@@ -43,6 +43,9 @@ device = "Vulkan0"
 partial_interval_ms = 1000
 # Exact-match outputs to discard (hallucinations on music/silence).
 drop = []
+# Free text describing the audio (topic, speakers, names) to bias recognition.
+# Used by qwen3asr and whisper, ignored by the rest. "" = off.
+context = ""
 
 [stt.models.cohere]
 # 14 languages, best measured on conversational Japanese. No auto-detect: language is fixed.
