@@ -13,6 +13,7 @@ import time
 import unicodedata
 import urllib.request
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 
 from .config import ROOT
 os.environ.setdefault("TRANSCRIBE_LIBRARY", str(ROOT / "vendor/transcribe.cpp/build/src/libtranscribe.so"))
@@ -276,12 +277,55 @@ def _norm(s):
     return re.sub(r"[\W_]+", "", s).lower()
 
 
+class Crosstalk:
+    """With split channels each side usually hears the other's speaker too, just quieter. A
+    final that overlaps in time with a similar line from the other side is the same speech;
+    only the louder copy is kept."""
+
+    def __init__(self, similarity, sink, translator):
+        self.similarity = similarity
+        self.sink = sink
+        self.translator = translator
+        self.lock = threading.Lock()
+        # Offline, the two sides decode at their own pace and can drift far apart, so keep
+        # lines by count rather than by time. uid -> (side, start, end, normalized text, rms, text)
+        self.lines = collections.OrderedDict()
+
+    def keep(self, side, uid, start, end, text, audio):
+        """False if the line repeats a louder one from the other side. A quieter line it
+        repeats is dropped instead."""
+        rms = float(np.sqrt(np.mean(np.square(audio))))
+        t = _norm(text)
+        beaten = []
+        with self.lock:
+            for u, (s, a, b, ot, orms, otext) in list(self.lines.items()):
+                if s == side or min(b, end) - max(a, start) < 0.5 * min(b - a, end - start):
+                    continue
+                if SequenceMatcher(None, t, ot, autojunk=False).ratio() < self.similarity:
+                    continue
+                if rms <= orms:
+                    dlog(f"crosstalk: dropping {text!r}, quieter copy of {otext!r}")
+                    return False
+                dlog(f"crosstalk: dropping {otext!r}, quieter copy of {text!r}")
+                beaten.append(u)
+                del self.lines[u]
+            self.lines.pop(uid, None)
+            self.lines[uid] = (side, start, end, t, rms, text)
+            while len(self.lines) > 500:
+                self.lines.popitem(last=False)
+        for u in beaten:
+            self.translator.drop(u)
+            self.sink.drop(u)
+        return True
+
+
 class Transcriber(threading.Thread):
     """partials: re-transcribe the in-progress line every partial_interval_ms. Without them,
     run() returns once the capture has ended and every line is done."""
 
-    def __init__(self, cfg, session, stt_lock, capture, sink, translator, partials=True):
+    def __init__(self, cfg, session, stt_lock, capture, sink, translator, partials=True, crosstalk=None):
         super().__init__(daemon=True)
+        self.crosstalk = crosstalk
         self.side = capture.channel
         self.tag = "" if self.side < 0 else "LR"[self.side] + " "
         s = cfg["stt"]
@@ -414,6 +458,11 @@ class Transcriber(threading.Thread):
             else:
                 text = glued
                 pieces = p["pieces"] and pieces and p["pieces"] + _shift(pieces, real)
+        if self.crosstalk and not self.crosstalk.keep(self.side, uid, line_start, end_s, text, audio):
+            self.prev = None
+            self.translator.drop(uid)
+            self.sink.drop(uid)
+            return
         # A forced split (max_segment_s) cuts mid-speech, and the STT tends to invent a
         # sentence end for it, so it's always joinable.
         self.prev = {"uid": uid, "audio": audio, "text": text, "start": line_start, "end": end_s,
@@ -527,12 +576,23 @@ class Translator(threading.Thread):
         self.last_partial_text = None
         self.busy = False
         self.done_uids = set()
+        self.dropped = set()
         self.on_final_translation = lambda uid, text, out: None
 
     def final(self, uid, text, lang):
         with self.cv:
             self.finals.append((uid, text, lang))
             self.done_uids.add(uid)
+            self.cv.notify_all()
+
+    def drop(self, uid):
+        """Forget a line: unqueue it, take it out of the context, and don't report a
+        translation for it that's already underway."""
+        with self.cv:
+            self.dropped.add(uid)
+            self.finals = collections.deque(f for f in self.finals if f[0] != uid)
+            self.history = collections.deque((h for h in self.history if h[0] != uid),
+                                             maxlen=self.history.maxlen)
             self.cv.notify_all()
 
     def partial(self, uid, text, lang):
@@ -583,7 +643,7 @@ class Translator(threading.Thread):
         except OSError as e:
             log("translation failed:", e)
             return
-        if out is None:
+        if out is None or uid in self.dropped:
             return
         if not is_final:
             self.sink.translation(uid, out, False)
@@ -669,6 +729,9 @@ class NoTranslator:
     def partial(self, *a):
         pass
 
+    def drop(self, uid):
+        pass
+
     def wait_idle(self):
         pass
 
@@ -697,9 +760,13 @@ class Pipeline:
             else:
                 self.translator = NoTranslator()
             session, stt_lock, uids = stt_model.session(), threading.Lock(), itertools.count()
-            for channel in (0, 1) if cfg["audio"].get("split_channels") else (-1,):
+            split = cfg["audio"].get("split_channels")
+            dedupe = cfg["audio"]["split_dedupe"]
+            crosstalk = Crosstalk(dedupe, sink, self.translator) if split and dedupe else None
+            for channel in (0, 1) if split else (-1,):
                 capture = Capture(cfg, vad_model, uids, channel, realtime=live)
-                t = Transcriber(cfg, session, stt_lock, capture, sink, self.translator, partials=live)
+                t = Transcriber(cfg, session, stt_lock, capture, sink, self.translator, partials=live,
+                                crosstalk=crosstalk)
                 capture.on_final = lambda *final, q=t.finals: q.put(final)
                 capture.on_end = lambda q=t.finals: q.put(None)
                 self.captures.append(capture)

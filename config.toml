@@ -5,9 +5,13 @@
 # Any PulseAudio/PipeWire source name; @DEFAULT_MONITOR@ follows the default output.
 source = "@DEFAULT_MONITOR@"
 # Transcribe left and right channels as separate speakers (overlapping speech, dual-voice
-# audio); their lines hug the left/right edge of the overlay. Audio that's the same on both
-# sides shows up twice. Shares the STT, so in-progress lines update about half as often.
+# audio); their lines hug the left/right edge of the overlay. Speech heard on both sides is
+# kept once (see split_dedupe). Shares the STT, so in-progress lines update about half as often.
 split_channels = false
+# With split_channels, lines from the two sides that overlap in time and whose text is at
+# least this similar (0-1) count as one speaker heard on both; the quieter copy is dropped.
+# 0 = off.
+split_dedupe = 0.6
 
 [vad]
 model = "silero"
