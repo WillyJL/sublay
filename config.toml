@@ -135,6 +135,10 @@ context_lines = 8
 # Can be overridden per model.
 strip_quotes = true
 strip_notes = true
+# Remove asterisks around a whole translated sentence (*Just a little longer.*), which some
+# models start doing for every line once one is in the context. Sounds and actions alone
+# (*knock knock*) keep theirs.
+unwrap_asterisks = true
 # Languages that are shown as-is without translation.
 skip_languages = ["en"]
 

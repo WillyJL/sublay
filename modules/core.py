@@ -575,6 +575,7 @@ class Translator(threading.Thread):
         self.history = collections.deque(maxlen=t["context_lines"])
         self.strip_quotes = self.m.get("strip_quotes", t["strip_quotes"])
         self.strip_notes = self.m.get("strip_notes", t["strip_notes"])
+        self.unwrap_asterisks = self.m.get("unwrap_asterisks", t["unwrap_asterisks"])
         self.port = port
         self.sink = sink
         self.cv = threading.Condition()
@@ -663,6 +664,10 @@ class Translator(threading.Thread):
 
     QUOTES = {'"': '"', "“": "”", "'": "'", "‘": "’", "「": "」", "『": "』"}
     NOTE = re.compile(r"\s*\*?[(（\[［][^()（）\[\]［］]*[)）\]］]\*?")
+    STARRED = re.compile(r"\*([^*]+)\*([.,!?…~]*)")
+    # Turn up in sentences but not in a sound or action (*knock knock*, *sighs*).
+    SENTENCE_WORDS = set("""i i'm i'll me my you you're you'll your it it's is are was be the a an
+        to of in on at for with and but so that this what how just don't can't let's we he she""".split())
 
     def _clean(self, out):
         out = out.strip()
@@ -673,6 +678,12 @@ class Translator(threading.Thread):
             # Only when the quotes wrap the whole line, not quoted words inside it.
             if close and out.endswith(close) and (out[0] != "'" or out.count("'") == 2):
                 out = out[1:-1].strip()
+        if self.unwrap_asterisks and (m := self.STARRED.fullmatch(out)):
+            # A whole sentence in asterisks. Left alone, it's in the context for the next line
+            # and the model starts wrapping everything.
+            words = re.findall(r"[a-z']+", m[1].lower().replace("’", "'"))
+            if self.SENTENCE_WORDS.intersection(words):
+                out = (m[1].strip() + m[2]).strip()
         return out
 
     def translate(self, text, history, after=()):
