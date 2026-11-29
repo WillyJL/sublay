@@ -267,6 +267,11 @@ def _shift(pieces, by, after=0.0):
     return [(a + by, b + by, n) if a >= after else (a, b, n) for a, b, n in pieces]
 
 
+def _collapse(s, n):
+    """Cut runs of a repeated unit (トントントン…) down to n copies."""
+    return re.sub(r"(.{1,8}?)\1{%d,}" % n, lambda m: m.group(1) * n, s) if n else s
+
+
 def _norm(s):
     return re.sub(r"[\W_]+", "", s).lower()
 
@@ -288,10 +293,12 @@ class Transcriber(threading.Thread):
         self.leak_terms = [t for t in map(_norm, self.run_opts.get("vocabulary") or []) if t]
         self.leak_chars = s["leak_min_chars"]
         self.leak_run = s["leak_min_terms"]
+        self.hinted = self.run_opts != self.bare_opts
         self.interval = s["partial_interval_ms"] / 1000
         self.drop = set(s.get("drop", []))
         ln = cfg["lines"]
         self.drop_re = re.compile(ln["drop_regex"]) if ln["drop_regex"] else None
+        self.max_repeats = ln["max_repeats"]
         self.promote_after = ln["promote_after_s"]
         self.merge_gap = ln["merge_gap_s"]
         self.merge_max = ln["merge_max_s"]
@@ -420,19 +427,36 @@ class Transcriber(threading.Thread):
     def _run(self, audio):
         try:
             with self.stt_lock:
-                r = self.session.run(audio, language=self.lang, **self.run_opts)
-                if self._leaks(r.text):
-                    bare = self.session.run(audio, language=self.lang, **self.bare_opts)
-                    if not self._leaks(bare.text):
-                        dlog(f"{self.tag}hint leak: {r.text!r} -> {bare.text!r}")
-                        r = bare
+                r, cut = self._decode(audio, self.run_opts)
+                bad = (cut, self._leaks(r.text))
+                if self.hinted and any(bad):
+                    bare, bare_cut = self._decode(audio, self.bare_opts)
+                    # Ranked: cut off is worse than copying the hints. A tie keeps the hinted
+                    # result, so a line that really matches the hints isn't lost.
+                    if (bare_cut, self._leaks(bare.text)) < bad:
+                        dlog(f"{self.tag}hint leak{' (cut off)' * cut}: {r.text!r} -> {bare.text!r}")
+                        r, cut = bare, bare_cut
         except tc.TranscribeError as e:
             log("stt failed:", e)
             return "", "", None
-        text = r.text.strip()
+        if cut:
+            dlog(f"{self.tag}stt cut off, keeping partial: {r.text!r}")
+        text = _collapse(r.text.strip(), self.max_repeats)
         if text in self.drop or (self.drop_re and self.drop_re.fullmatch(text)):
             text = ""
-        return text, r.language or self.lang or "", _pieces(r)
+        # Word timings no longer line up with the text once it's cut short or collapsed.
+        pieces = None if cut or text != r.text.strip() else _pieces(r)
+        return text, r.language or self.lang or "", pieces
+
+    def _decode(self, audio, opts):
+        """Result, and whether it was cut off: models that loop on repeated sounds
+        run out of decode budget, and the partial transcript beats losing the line."""
+        try:
+            return self.session.run(audio, language=self.lang, **opts), False
+        except tc.OutputTruncated as e:
+            if e.partial_result is None:
+                raise
+            return e.partial_result, True
 
     def _leaks(self, text):
         t = _norm(text)

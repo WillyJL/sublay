@@ -113,6 +113,8 @@ keep_promoted = true
 # Lines that fully match this are dropped (laughter, fillers); profiles set per-language ones.
 # The default only drops punctuation-only output. "" = off.
 drop_regex = '[\s。、．.,…・!！?？♪♡()（）「」*~〜\-–—]*'
+# Runs of a repeated sound or word are cut to this many copies. 0 = off.
+max_repeats = 4
 
 [translate]
 model = "gemma"
