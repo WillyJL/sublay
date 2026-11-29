@@ -582,6 +582,8 @@ class LlamaServer:
     def __init__(self, cfg, model):
         srv = cfg["translate"]["server"]
         self.port = srv["port"]
+        # With more than one slot, image jobs run beside subtitles instead of queueing behind them.
+        self.parallel = max(1, srv.get("parallel", 1))
         if self.healthy():
             log(f"reusing llama-server already on :{self.port}")
             self.proc = None
@@ -590,7 +592,8 @@ class LlamaServer:
         cmd = [str(ROOT / "vendor/llama.cpp/build/bin/llama-server"),
                "-m", str(ROOT / model["file"]), "--host", "127.0.0.1", "--port", str(self.port),
                "--device", srv["device"], "-ngl", str(srv["gpu_layers"]), "-c", str(srv["ctx"]),
-               "-np", "1", "--cache-ram", "0", *srv.get("extra_args", [])]
+               "-np", str(self.parallel), *(["--kv-unified"] if self.parallel > 1 else []),
+               "--cache-ram", "0", *srv.get("extra_args", [])]
         self.logf = open(ROOT / "llama-server.log", "w")
         self.proc = subprocess.Popen(cmd, stdout=self.logf, stderr=subprocess.STDOUT)
         log("starting llama-server (log: llama-server.log)")
@@ -759,7 +762,6 @@ class Translator(threading.Thread):
     def _translate(self, text, abort, history=None, after=()):
         """Returns None if aborted."""
         history = self.history if history is None else history
-        sampling = dict(self.m.get("sampling", {}))
         if self.m["style"] == "vntl":
             prompt = "".join(
                 f"<|start_header_id|>Japanese<|end_header_id|>\n\n{ja}<|eot_id|>"
@@ -767,9 +769,7 @@ class Translator(threading.Thread):
                 for _, ja, en in history)
             prompt += (f"<|start_header_id|>Japanese<|end_header_id|>\n\n{text}<|eot_id|>"
                        "<|start_header_id|>English<|end_header_id|>\n\n")
-            path = "/completion"
-            body = {"prompt": prompt, "n_predict": 200, "stop": ["<|eot_id|>"], **sampling}
-            pick = lambda d: d.get("content", "")
+            out = chat(self.port, self.m, prompt=prompt, stop=["<|eot_id|>"], abort=abort, slot=SUBTITLE_SLOT)
         else:
             fmt = self.m.get("prompt", "{text}")
             system = self.m.get("system")
@@ -781,27 +781,47 @@ class Translator(threading.Thread):
                 msgs += [{"role": "user", "content": fmt.format(text=src)},
                          {"role": "assistant", "content": self._as_context(en)}]
             msgs.append({"role": "user", "content": fmt.format(text=text)})
-            path = "/v1/chat/completions"
             # Some models append translator's notes after a blank line.
-            body = {"messages": msgs, "max_tokens": 200, "stop": ["\n\n"], **sampling,
-                    **self.m.get("request", {})}
-            pick = lambda d: (d.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
-        body.update(stream=True, cache_prompt=True)
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        try:
-            conn.request("POST", path, json.dumps(body), {"Content-Type": "application/json"})
-            resp = conn.getresponse()
-            out = ""
-            for line in resp:
-                if abort and abort():
-                    return None
-                line = line.strip()
-                if not line.startswith(b"data: ") or line == b"data: [DONE]":
-                    continue
-                out += pick(json.loads(line[6:]))
-            return self._clean(out)
-        finally:
-            conn.close()
+            out = chat(self.port, self.m, msgs, stop=["\n\n"], abort=abort, slot=SUBTITLE_SLOT)
+        return None if out is None else self._clean(out)
+
+
+# Subtitles keep their own llama-server slot, so its prompt cache survives image jobs.
+SUBTITLE_SLOT = 0
+
+
+def chat(port, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=None, slot=-1, timeout=30):
+    """One streamed completion from llama-server for translator model config m: chat messages,
+    or a raw prompt for completion-style models. Adds m's sampling (and for chat, request)
+    extras. Returns the raw text, or None if abort() turned true while streaming."""
+    sampling = dict(m.get("sampling", {}))
+    if prompt is not None:
+        path = "/completion"
+        body = {"prompt": prompt, "n_predict": max_tokens, "stop": list(stop), **sampling}
+        pick = lambda d: d.get("content", "")
+    else:
+        path = "/v1/chat/completions"
+        body = {"messages": messages, "max_tokens": max_tokens, "stop": list(stop), **sampling,
+                **m.get("request", {})}
+        pick = lambda d: (d.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
+    body.update(stream=True, cache_prompt=True, id_slot=slot)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("POST", path, json.dumps(body), {"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            raise OSError(f"llama-server HTTP {resp.status}: {resp.read(500).decode(errors='replace')}")
+        out = ""
+        for line in resp:
+            if abort and abort():
+                return None
+            line = line.strip()
+            if not line.startswith(b"data: ") or line == b"data: [DONE]":
+                continue
+            out += pick(json.loads(line[6:]))
+        return out
+    finally:
+        conn.close()
 
 
 class NoTranslator:

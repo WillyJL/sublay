@@ -147,6 +147,9 @@ skip_languages = ["en"]
 
 [translate.server]
 port = 8737
+# llama-server slots. 2 lets image translation run beside the subtitles instead of waiting
+# for them (passes --kv-unified, so both share `ctx`); each streams a bit slower meanwhile.
+parallel = 2
 device = "Vulkan0"
 ctx = 4096
 gpu_layers = 99
