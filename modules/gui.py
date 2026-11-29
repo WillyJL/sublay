@@ -4,6 +4,7 @@ import itertools
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import urllib.parse
 
@@ -70,11 +71,146 @@ def read_clipboard():
     return None
 
 
+CAPTURE = [["spectacle", "-b", "-f", "-n", "-o", "{out}"], ["grim", "{out}"], ["gnome-screenshot", "-f", "{out}"]]
+
+
+def capture(cfg):
+    """A screenshot of the whole desktop as a QImage, by [image] capture or the first of the
+    known tools that's installed."""
+    cmds = [cfg["image"]["capture"]] if cfg["image"]["capture"] else [c for c in CAPTURE if shutil.which(c[0])]
+    if not cmds:
+        raise RuntimeError("no screenshot tool found (spectacle, grim, gnome-screenshot); set [image] capture")
+    with tempfile.TemporaryDirectory(prefix="sublay-") as d:
+        out = os.path.join(d, "screen.png")
+        cmd = [a.replace("{out}", out) for a in cmds[0]]
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=20)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise RuntimeError(f"{cmd[0]} failed: {e}")
+        img = QtGui.QImage(out)
+        if img.isNull():
+            raise RuntimeError(f"{cmd[0]} didn't produce a screenshot")
+        return img
+
+
+def _desktop():
+    """Bounding rect of all screens, in Qt's screen coordinates."""
+    r = QtCore.QRect()
+    for s in QtGui.QGuiApplication.screens():
+        r = r.united(s.geometry())
+    return r
+
+
+class Selector(QtWidgets.QWidget):
+    """Fullscreen on one screen, showing its part of the frozen screenshot: drag a rectangle,
+    Esc cancels. Selections can't span screens."""
+
+    def __init__(self, screen, shot, part, done):
+        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
+        self.shot, self.part, self.done = shot, part, done
+        self.origin = self.rect_ = None
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setMouseTracking(True)
+        self.setScreen(screen)
+        self.setGeometry(screen.geometry())
+
+    def paintEvent(self, e):
+        p = QtGui.QPainter(self)
+        p.drawImage(QtCore.QRectF(self.rect()), self.shot, QtCore.QRectF(self.part))
+        dim = QtGui.QPainterPath()
+        dim.addRect(QtCore.QRectF(self.rect()))
+        if self.rect_:
+            hole = QtGui.QPainterPath()
+            hole.addRect(QtCore.QRectF(self.rect_))
+            dim = dim.subtracted(hole)
+        p.fillPath(dim, QtGui.QColor(0, 0, 0, 110))
+        if self.rect_:
+            p.setPen(QtGui.QPen(QtGui.QColor("#ffe9a8"), 2))
+            p.drawRect(self.rect_)
+        else:
+            f = p.font()
+            f.setPixelSize(18)
+            p.setFont(f)
+            r = QtCore.QRect(0, 40, self.width(), 40)
+            p.setPen(QtGui.QColor("white"))
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, "Drag over the text to translate · Esc cancels")
+        p.end()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.origin = e.position().toPoint()
+            self.rect_ = QtCore.QRect(self.origin, QtCore.QSize(0, 0))
+        elif e.button() == Qt.MouseButton.RightButton:
+            self.done(None)
+
+    def _span(self, pos):
+        a, b = self.origin, pos.toPoint()
+        return QtCore.QRect(min(a.x(), b.x()), min(a.y(), b.y()), abs(b.x() - a.x()), abs(b.y() - a.y()))
+
+    def mouseMoveEvent(self, e):
+        if self.origin is not None:
+            self.rect_ = self._span(e.position())
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton or self.origin is None:
+            return
+        r = self._span(e.position())
+        self.origin = self.rect_ = None
+        if r.width() < 8 or r.height() < 8:
+            self.update()
+            return
+        self.done(r.translated(self.geometry().topLeft()))
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape:
+            self.done(None)
+
+
+def pick_region(cfg, done):
+    """Screenshot, let the user select an area, then done(png_bytes, QRect in screen coordinates),
+    or done(None, None) if cancelled or the screenshot failed. done runs from the event loop."""
+    try:
+        shot = capture(cfg)
+    except RuntimeError as e:
+        log(f"region: {e}")
+        QtCore.QTimer.singleShot(0, lambda: done(None, None))
+        return
+    desk = _desktop()
+    # The screenshot covers the whole desktop; at fractional scaling it's in device pixels.
+    fx, fy = shot.width() / desk.width(), shot.height() / desk.height()
+
+    def to_shot(r):
+        r = r.translated(-desk.topLeft())
+        return QtCore.QRect(round(r.x() * fx), round(r.y() * fy), round(r.width() * fx), round(r.height() * fy))
+
+    selectors = []
+
+    def finish(r):
+        for w in selectors:
+            w.close()
+        if r is None:
+            done(None, None)
+            return
+        buf = QtCore.QBuffer()
+        buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
+        shot.copy(to_shot(r)).save(buf, "PNG")
+        done(bytes(buf.data()), r)
+
+    for screen in QtGui.QGuiApplication.screens():
+        w = Selector(screen, shot, to_shot(screen.geometry()), finish)
+        selectors.append(w)
+        w.showFullScreen()
+        w.raise_()
+        w.activateWindow()
+    pick_region.selectors = selectors
+
+
 class ResultWindow(QtWidgets.QWidget):
     """One image: the original until its translation arrives, then the translation. Click toggles
     between them, hovering text shows source and translation."""
 
-    def __init__(self, original, title):
+    def __init__(self, original, title, region=None):
         super().__init__(None, Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setMouseTracking(True)
@@ -85,7 +221,11 @@ class ResultWindow(QtWidgets.QWidget):
         self.status = "translating…"
         self.name = title
         self.setWindowTitle(f"sublay: {title}")
-        self._size_to_image()
+        if region is None:
+            self._size_to_image()
+        else:
+            # Over the selected area: the client area exactly where the text was on screen.
+            self.setGeometry(region)
 
     def _size_to_image(self):
         screen = QtGui.QGuiApplication.screenAt(QtGui.QCursor.pos()) or QtGui.QGuiApplication.primaryScreen()
@@ -188,7 +328,7 @@ class ResultWindow(QtWidgets.QWidget):
 
 class Windows(QtCore.QObject):
     """Result windows, opened and updated on the GUI thread whichever thread asks."""
-    _open = QtCore.pyqtSignal(int, object, str)
+    _open = QtCore.pyqtSignal(int, object, str, object)
     _done = QtCore.pyqtSignal(int, object)
     _failed = QtCore.pyqtSignal(int, str)
 
@@ -200,8 +340,10 @@ class Windows(QtCore.QObject):
         self._done.connect(self._on_done)
         self._failed.connect(self._on_failed)
 
-    def _on_open(self, wid, original, title):
-        w = ResultWindow(original, title)
+    def _on_open(self, wid, original, title, region):
+        if isinstance(region, (list, tuple)):
+            region = QtCore.QRect(*region)
+        w = ResultWindow(original, title, region)
         self.windows[wid] = w
         w.destroyed.connect(lambda *_: self.windows.pop(wid, None))
         w.show()
@@ -216,11 +358,12 @@ class Windows(QtCore.QObject):
         if w := self.windows.get(wid):
             w.set_error(msg)
 
-    def translate(self, data, title, translate):
-        """Opens a window with the image right away and fills in translate(data)'s Result from a
-        worker thread. data must already be a readable image."""
+    def translate(self, data, title, translate, region=None):
+        """Opens a window with the image right away (over region, a QRect in screen coordinates, if
+        given) and fills in translate(data)'s Result from a worker thread. data must already be a
+        readable image."""
         wid = next(self.ids)
-        self._open.emit(wid, image.qimage(data), title)
+        self._open.emit(wid, image.qimage(data), title, region)
 
         def work():
             try:
@@ -256,15 +399,18 @@ def _icon():
 
 
 class Tray(QtWidgets.QSystemTrayIcon):
-    """Live mode's tray icon: translate the clipboard image, hide the subtitles, quit."""
+    """Live mode's tray icon: translate the clipboard image or a screen region, hide the
+    subtitles, quit."""
 
-    def __init__(self, windows, translate, overlay):
+    def __init__(self, cfg, windows, translate, overlay):
         super().__init__(_icon())
-        self.windows, self.translate, self.overlay = windows, translate, overlay
+        self.cfg, self.windows, self.translate, self.overlay = cfg, windows, translate, overlay
         self.setToolTip("sublay")
         m = QtWidgets.QMenu()
         clip = m.addAction("Translate clipboard image", self._clipboard)
         clip.setEnabled(translate is not None)
+        region = m.addAction("Translate region…", lambda: QtCore.QTimer.singleShot(300, self._region))
+        region.setEnabled(translate is not None)
         self.hide_subs = m.addAction("Hide subtitles", self._toggle_subs)
         self.hide_subs.setCheckable(True)
         m.addSeparator()
@@ -283,6 +429,13 @@ class Tray(QtWidgets.QSystemTrayIcon):
             self.showMessage("sublay", "No image on the clipboard", QtWidgets.QSystemTrayIcon.MessageIcon.Warning)
             return
         self.windows.translate(data, "clipboard", self.translate)
+
+    def _region(self):
+        """Delayed after the menu click, so the closing menu isn't in the screenshot."""
+        def done(data, rect):
+            if data is not None:
+                self.windows.translate(data, "region", self.translate, rect)
+        pick_region(self.cfg, done)
 
     def _toggle_subs(self):
         self.overlay.set_muted(self.hide_subs.isChecked())

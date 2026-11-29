@@ -207,8 +207,9 @@ def run(cfg):
         translate = None
         if pipeline.server:
             translate = lambda data: image.translate_image(data, cfg, pipeline.server.port)
-        server = control.serve(cfg, translate, lambda data, title: windows.translate(data, title, translate))
-        tray = gui.Tray(windows, translate, overlay)  # kept alive for the loop
+        server = control.serve(cfg, translate, lambda data, title, region: windows.translate(
+            data, title, translate, region))
+        tray = gui.Tray(cfg, windows, translate, overlay)  # kept alive for the loop
         pipeline.start()
         log("listening; Ctrl+C to quit")
         if cfg["overlay"]["ready_secs"]:

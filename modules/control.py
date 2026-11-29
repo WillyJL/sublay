@@ -80,7 +80,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         query = urllib.parse.parse_qs(url.query)
         if url.path == "/show":
-            self.server.show(data, query.get("title", ["image"])[0])
+            try:
+                region = [int(query[k][0]) for k in "xywh"] if "x" in query else None
+            except (KeyError, ValueError):
+                self._reply(400, {"error": "x, y, w and h must all be integers"})
+                return
+            self.server.show(data, query.get("title", ["image"])[0], region)
             self._reply(202, {"ok": True})
             return
         try:
@@ -105,8 +110,9 @@ class _Handler(BaseHTTPRequestHandler):
 
 def serve(cfg, translate, show):
     """Starts the server on [image] port in a daemon thread. translate(data) -> image.Result, or
-    None when translation is off; show(data, title) opens a result window. Returns the server, or
-    None if the port is taken."""
+    None when translation is off; show(data, title, region) opens a result window, over region
+    ([x, y, w, h] in screen coordinates) if given. Returns the server, or None if the port is
+    taken."""
     port = cfg["image"]["port"]
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
@@ -143,25 +149,35 @@ def live(port):
         return False
 
 
-def _source(src):
-    """(bytes, title) for an --image source."""
+def _source(cfg, src):
+    """(bytes, title, region) for an --image source; region (a QRect on screen) only for region."""
     if src == "-":
-        return sys.stdin.buffer.read(), "stdin"
+        return sys.stdin.buffer.read(), "stdin", None
     if src == "clip":
         from . import gui
         data = gui.read_clipboard()
         if data is None:
             raise SystemExit("no image on the clipboard")
-        return data, "clipboard"
+        return data, "clipboard", None
+    if src == "region":
+        from . import gui
+        app = gui.app()
+        got = []
+        gui.pick_region(cfg, lambda data, rect: (got.append((data, rect)), app.quit()))
+        if not got:
+            app.exec()
+        if not got or got[0][0] is None:
+            raise SystemExit("no region selected")
+        return got[0][0], "region", got[0][1]
     try:
         with open(src, "rb") as f:
-            return f.read(), os.path.basename(src)
+            return f.read(), os.path.basename(src), None
     except OSError as e:
         raise SystemExit(f"can't read {src}: {e.strerror}")
 
 
 def run_image(cfg, src, output):
-    data, title = _source(src)
+    data, title, region = _source(cfg, src)
     try:
         image.check(data)
     except image.Image.UnidentifiedImageError:
@@ -170,13 +186,16 @@ def run_image(cfg, src, output):
     if not live(port):
         lock = core.single_instance(give_up=lambda: live(port), image=True)
         if lock is not None:
-            return _standalone(cfg, data, title, output, lock)
-    _client(port, data, title, output)
+            return _standalone(cfg, data, title, region, output, lock)
+    _client(port, data, title, region, output)
 
 
-def _client(port, data, title, output):
+def _client(port, data, title, region, output):
     if output is None:
-        status, body = _request(port, "POST", "/show?" + urllib.parse.urlencode({"title": title}), data)
+        query = {"title": title}
+        if region is not None:
+            query.update(x=region.x(), y=region.y(), w=region.width(), h=region.height())
+        status, body = _request(port, "POST", "/show?" + urllib.parse.urlencode(query), data)
         if status != 202:
             raise SystemExit(f"the live instance refused the image: {body.get('error', status)}")
         log("sent to the running sublay")
@@ -193,7 +212,7 @@ def _write(path, png):
     log(f"wrote {path}")
 
 
-def _standalone(cfg, data, title, output, lock):
+def _standalone(cfg, data, title, region, output, lock):
     """Translates with a llama-server of its own (or one already on the port), which is stopped,
     and the lock released, as soon as the image is done. Without output, the result window stays
     up until closed."""
@@ -226,7 +245,7 @@ def _standalone(cfg, data, title, output, lock):
     from . import gui
     qapp = gui.app()
     windows = gui.Windows()
-    windows.translate(data, title, translate)
+    windows.translate(data, title, translate, region)
     signal.signal(signal.SIGINT, lambda *a: qapp.quit())
     signal.signal(signal.SIGTERM, lambda *a: qapp.quit())
     # Let the Python interpreter run so signal handlers fire while Qt's loop is idle.

@@ -27,7 +27,8 @@ def main():
     mode.add_argument("--live", action="store_true", help="live subtitles of system audio in an overlay (default)")
     mode.add_argument("--subs", metavar="MEDIA", help="subtitle a media file offline (see --subs-mode)")
     mode.add_argument("--image", metavar="SRC",
-                      help="translate the text in an image: a file, - for stdin, or clip for the clipboard; "
+                      help="translate the text in an image: a file, - for stdin, clip for the clipboard, or "
+                           "region to select part of the screen; "
                            "shown in a window unless -o is given")
     mode.add_argument("--fetch", nargs="*", metavar="KEY",
                       help="download the selected VAD/STT/translator models, the given model keys, or all")
