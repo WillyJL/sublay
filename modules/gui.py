@@ -207,8 +207,8 @@ def pick_region(cfg, done):
 
 
 class ResultWindow(QtWidgets.QWidget):
-    """One image: the original until its translation arrives, then the translation. Click toggles
-    between them, hovering text shows source and translation."""
+    """One image: the original until its translation arrives, then the translation. Click or Space
+    toggles between them, hovering text shows source and translation, Q or Esc closes."""
 
     def __init__(self, original, title, region=None):
         super().__init__(None, Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
@@ -294,13 +294,14 @@ class ResultWindow(QtWidgets.QWidget):
             QtWidgets.QToolTip.hideText()
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.MouseButton.LeftButton and self.translated is not None:
-            self.show_original = not self.show_original
-            self.update()
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._toggle()
 
     def keyPressEvent(self, e):
-        if e.key() == Qt.Key.Key_Escape:
+        if e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Q):
             self.close()
+        elif e.key() == Qt.Key.Key_Space:
+            self._toggle()
 
     def contextMenuEvent(self, e):
         m = QtWidgets.QMenu(self)
@@ -308,15 +309,18 @@ class ResultWindow(QtWidgets.QWidget):
         texts = [b["translation"] for _, b in self.blocks if b["translation"]]
         m.addAction("Copy text", lambda: app().clipboard().setText("\n".join(texts))).setEnabled(bool(texts))
         m.addAction("Save as…", self._save)
-        a = m.addAction("Show original", self._toggle)
+        a = m.addAction("Show original\tSpace", self._toggle)
         a.setCheckable(True)
         a.setChecked(self.show_original)
         a.setEnabled(self.translated is not None)
+        m.addSeparator()
+        m.addAction("Close\tQ", self.close)
         m.exec(e.globalPos())
 
     def _toggle(self):
-        self.show_original = not self.show_original
-        self.update()
+        if self.translated is not None:
+            self.show_original = not self.show_original
+            self.update()
 
     def _save(self):
         base = os.path.splitext(os.path.basename(self.name))[0] or "image"
