@@ -166,7 +166,7 @@ class Capture(threading.Thread):
                 with self.lock:
                     u, self.current = self.current, None
                 if u:
-                    self.on_final(u.uid, u.audio(), u.start, u.start + len(u.frames), False)
+                    self.on_final(u.uid, u.audio(), u.start, u.start + len(u.frames), False, u.probs)
                 return
             a = np.frombuffer(buf, np.float32)
             a = a.copy() if self.channel < 0 else a[self.channel::2].copy()
@@ -238,11 +238,11 @@ class Capture(threading.Thread):
                     peak = u.peak(n)
                     dlog(f"line {u.uid} {n * self.frame / SR:.1f}s vad peak {peak:.2f}")
                     if peak < self.min_peak:
-                        self.on_final(u.uid, None, 0, 0, False)
+                        self.on_final(u.uid, None, 0, 0, False, ())
                     else:
-                        self.on_final(u.uid, u.audio(n), u.start, u.start + n, forced)
+                        self.on_final(u.uid, u.audio(n), u.start, u.start + n, forced, u.probs[:n])
                 elif discard is not None:
-                    self.on_final(discard, None, 0, 0, False)
+                    self.on_final(discard, None, 0, 0, False, ())
 
     def stop(self):
         if self.proc:
@@ -338,6 +338,7 @@ class Transcriber(threading.Thread):
         self.leak_chars = s["leak_min_chars"]
         self.leak_run = s["leak_min_terms"]
         self.hinted = self.run_opts != self.bare_opts
+        self.hint_min = s["hint_min_speech_s"]
         self.interval = s["partial_interval_ms"] / 1000
         self.drop = set(s.get("drop", []))
         ln = cfg["lines"]
@@ -362,7 +363,7 @@ class Transcriber(threading.Thread):
         self.sink = sink
         self.translator = translator
         self.partials = partials
-        # (uid, audio, start, end, forced) tuples; None once the capture has ended.
+        # (uid, audio, start, end, forced, VAD probabilities) tuples; None once the capture has ended.
         self.finals = queue.Queue()
         self.min_partial_frames = int(0.5 * SR / capture.frame)
 
@@ -396,7 +397,7 @@ class Transcriber(threading.Thread):
                 if n < self.min_partial_frames or u.peak(n) < self.capture.min_peak or (uid == puid and (n == pn or time.monotonic() - pt < self.interval)):
                     continue
                 last_partial = (uid, n, time.monotonic())
-                text, lang, _ = self._run(u.audio(n))
+                text, lang, _ = self._run(u.audio(n), u.probs[:n])
                 dur = n * self.fs
                 draft = dur < self.promote_after or self._continues(u.start * self.fs, dur, text)
                 if self.finals.empty() and text:
@@ -410,12 +411,12 @@ class Transcriber(threading.Thread):
                 return
             self._final(*item)
 
-    def _final(self, uid, audio, start, end, forced):
+    def _final(self, uid, audio, start, end, forced, probs):
         kept = self.promoted.pop(uid, None) if self.keep_promoted else None
         if kept and audio is not None and kept[2] * self.capture.frame > len(audio):
             # A forced split moved the end of what was shown into the next line.
             kept = None
-        text, lang, pieces = self._run(audio) if audio is not None else ("", "", None)
+        text, lang, pieces = self._run(audio, probs) if audio is not None else ("", "", None)
         if kept and (not text or _chars(text) < _chars(kept[0]) * 0.8 - 2):
             # Already on screen, and decoding the whole utterance at once lost part of it
             # (typically a quiet start before louder speech): keep what was shown and only
@@ -441,7 +442,8 @@ class Transcriber(threading.Thread):
             gap = np.zeros(int(min(start_s - p["end"], 0.3) * SR), np.float32)
             joined = np.concatenate([p["audio"], gap, audio])
             glued = p["text"] + ("" if _wide(p["text"][-1]) or _wide(text[0]) else " ") + text
-            jtext, _, jpieces = self._run(joined)
+            probs = [*p["probs"], *probs]
+            jtext, _, jpieces = self._run(joined, probs)
             self.sink.drop(uid)
             # Where this line's audio starts, in the joined audio and in real time.
             at, real = (len(p["audio"]) + len(gap)) / SR, start_s - p["start"]
@@ -465,20 +467,21 @@ class Transcriber(threading.Thread):
             return
         # A forced split (max_segment_s) cuts mid-speech, and the STT tends to invent a
         # sentence end for it, so it's always joinable.
-        self.prev = {"uid": uid, "audio": audio, "text": text, "start": line_start, "end": end_s,
-                     "open": False, "forced": forced, "pieces": pieces}
+        self.prev = {"uid": uid, "audio": audio, "probs": probs, "text": text, "start": line_start,
+                     "end": end_s, "open": False, "forced": forced, "pieces": pieces}
         at = "" if self.capture.realtime else f"{int(line_start // 60)}:{line_start % 60:04.1f} "
         log(f"{at}{self.tag}[{lang}] {text}")
         self.sink.timing(uid, line_start, end_s, pieces)
         self.sink.source(self.side, uid, text, lang, True, False)
         self.translator.final(uid, text, lang)
 
-    def _run(self, audio):
+    def _run(self, audio, probs=None):
         try:
             with self.stt_lock:
-                r, cut = self._decode(audio, self.run_opts)
+                hinted = self.hinted and (probs is None or self._speech(probs) >= self.hint_min)
+                r, cut = self._decode(audio, self.run_opts if hinted else self.bare_opts)
                 bad = (cut, self._leaks(r.text))
-                if self.hinted and any(bad):
+                if hinted and any(bad):
                     bare, bare_cut = self._decode(audio, self.bare_opts)
                     # Ranked: cut off is worse than copying the hints. A tie keeps the hinted
                     # result, so a line that really matches the hints isn't lost.
@@ -506,6 +509,10 @@ class Transcriber(threading.Thread):
             if e.partial_result is None:
                 raise
             return e.partial_result, True
+
+    def _speech(self, probs):
+        """Seconds the VAD is sure is speech."""
+        return sum(p >= self.capture.th for p in probs) * self.fs
 
     def _leaks(self, text):
         t = _norm(text)

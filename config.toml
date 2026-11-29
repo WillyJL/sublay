@@ -59,6 +59,10 @@ vocabulary = []
 # used unless it shows the same overlap (it was really said). 0 = off.
 leak_min_chars = 6
 leak_min_terms = 3
+# Clips with less speech than this (seconds over vad.threshold, not their length: quiet speech
+# barely registers) are transcribed without the hints. With little to go on, the STT tends to
+# answer with the hints themselves. 0 = always use the hints.
+hint_min_speech_s = 0.35
 
 [stt.models.cohere]
 # 14 languages, best measured on conversational Japanese. No auto-detect: language is fixed.
