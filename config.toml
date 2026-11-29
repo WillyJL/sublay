@@ -49,6 +49,12 @@ context = ""
 # Terms (names, jargon) to bias recognition towards, most important first; overflow
 # past the model's context window drops the tail. Used by qwen3asr and whisper.
 vocabulary = []
+# The STT sometimes copies the hints into its output. A result sharing this many characters
+# with `context`, or containing this many `vocabulary` terms back to back in list order
+# (punctuation and spaces ignored), is re-run without hints, and the unhinted result is
+# used unless it shows the same overlap (it was really said). 0 = off.
+leak_min_chars = 6
+leak_min_terms = 3
 
 [stt.models.cohere]
 # 14 languages, best measured on conversational Japanese. No auto-detect: language is fixed.

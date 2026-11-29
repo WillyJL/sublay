@@ -267,6 +267,10 @@ def _shift(pieces, by, after=0.0):
     return [(a + by, b + by, n) if a >= after else (a, b, n) for a, b, n in pieces]
 
 
+def _norm(s):
+    return re.sub(r"[\W_]+", "", s).lower()
+
+
 class Transcriber(threading.Thread):
     """partials: re-transcribe the in-progress line every partial_interval_ms. Without them,
     run() returns once the capture has ended and every line is done."""
@@ -278,7 +282,12 @@ class Transcriber(threading.Thread):
         s = cfg["stt"]
         self.lang = s["models"][s["model"]].get("language") or None
         hints = {"prompt": s["context"], "vocabulary": s["vocabulary"]}
-        self.run_opts = {**{k: v for k, v in hints.items() if v}, **s["models"][s["model"]].get("run", {})}
+        self.bare_opts = s["models"][s["model"]].get("run", {})
+        self.run_opts = {**{k: v for k, v in hints.items() if v}, **self.bare_opts}
+        self.leak_ctx = _norm(self.run_opts.get("prompt") or "")
+        self.leak_terms = [t for t in map(_norm, self.run_opts.get("vocabulary") or []) if t]
+        self.leak_chars = s["leak_min_chars"]
+        self.leak_run = s["leak_min_terms"]
         self.interval = s["partial_interval_ms"] / 1000
         self.drop = set(s.get("drop", []))
         ln = cfg["lines"]
@@ -412,6 +421,11 @@ class Transcriber(threading.Thread):
         try:
             with self.stt_lock:
                 r = self.session.run(audio, language=self.lang, **self.run_opts)
+                if self._leaks(r.text):
+                    bare = self.session.run(audio, language=self.lang, **self.bare_opts)
+                    if not self._leaks(bare.text):
+                        dlog(f"{self.tag}hint leak: {r.text!r} -> {bare.text!r}")
+                        r = bare
         except tc.TranscribeError as e:
             log("stt failed:", e)
             return "", "", None
@@ -419,6 +433,14 @@ class Transcriber(threading.Thread):
         if text in self.drop or (self.drop_re and self.drop_re.fullmatch(text)):
             text = ""
         return text, r.language or self.lang or "", _pieces(r)
+
+    def _leaks(self, text):
+        t = _norm(text)
+        n = self.leak_chars
+        if n and self.leak_ctx and any(t[i:i + n] in self.leak_ctx for i in range(len(t) - n + 1)):
+            return True
+        k, terms = self.leak_run, self.leak_terms
+        return bool(k) and any("".join(terms[i:i + k]) in t for i in range(len(terms) - k + 1))
 
 
 class LlamaServer:
