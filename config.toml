@@ -62,6 +62,10 @@ leak_min_terms = 3
 # barely registers) are transcribed without the hints. With little to go on, the STT tends to
 # answer with the hints themselves. 0 = always use the hints.
 hint_min_speech_s = 0.35
+# Same for clips with less speech than hint_quiet_speech_s whose mean VAD probability is
+# under hint_quiet_mean_vad: a short word among other sounds. 0 = off.
+hint_quiet_speech_s = 1.0
+hint_quiet_mean_vad = 0.08
 
 [stt.models.cohere]
 # 14 languages, best measured on conversational Japanese. No auto-detect: language is fixed.

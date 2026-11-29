@@ -384,6 +384,7 @@ class Transcriber(threading.Thread):
         self.leak_run = s["leak_min_terms"]
         self.hinted = self.run_opts != self.bare_opts
         self.hint_min = s["hint_min_speech_s"]
+        self.hint_quiet = (s["hint_quiet_speech_s"], s["hint_quiet_mean_vad"])
         self.interval = s["partial_interval_ms"] / 1000
         self.drop = set(s.get("drop", []))
         ln = cfg["lines"]
@@ -523,7 +524,7 @@ class Transcriber(threading.Thread):
     def _run(self, audio, probs=None):
         try:
             with self.stt_lock:
-                hinted = self.hinted and (probs is None or self._speech(probs) >= self.hint_min)
+                hinted = self.hinted and (probs is None or self._hintable(probs))
                 r, cut = self._decode(audio, self.run_opts if hinted else self.bare_opts)
                 bad = (cut, self._leaks(r.text))
                 if hinted and any(bad):
@@ -531,7 +532,9 @@ class Transcriber(threading.Thread):
                     # Ranked: cut off is worse than copying the hints. A tie keeps the hinted
                     # result, so a line that really matches the hints isn't lost.
                     if (bare_cut, self._leaks(bare.text)) < bad:
-                        dlog(f"{self.tag}hint leak{' (cut off)' * cut}: {r.text!r} -> {bare.text!r}")
+                        vad = "" if probs is None else (f" (speech {self._speech(probs):.1f}s, "
+                                                        f"mean vad {np.mean(probs):.2f})" if len(probs) else "")
+                        dlog(f"{self.tag}hint leak{' (cut off)' * cut}{vad}: {r.text!r} -> {bare.text!r}")
                         r, cut = bare, bare_cut
         except tc.TranscribeError as e:
             log("stt failed:", e)
@@ -558,6 +561,13 @@ class Transcriber(threading.Thread):
     def _speech(self, probs):
         """Seconds the VAD is sure is speech."""
         return sum(p >= self.capture.th for p in probs) * self.fs
+
+    def _hintable(self, probs):
+        speech = self._speech(probs)
+        if speech < self.hint_min:
+            return False
+        quiet_s, quiet_vad = self.hint_quiet
+        return not (speech < quiet_s and len(probs) and np.mean(probs) < quiet_vad)
 
     def _leaks(self, text):
         t = _norm(text)
