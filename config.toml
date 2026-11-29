@@ -8,9 +8,8 @@ source = "@DEFAULT_MONITOR@"
 # audio); their lines hug the left/right edge of the overlay. Speech heard on both sides is
 # kept once (see split_dedupe). Shares the STT, so in-progress lines update about half as often.
 split_channels = false
-# With split_channels, lines from the two sides that overlap in time and whose text is at
-# least this similar (0-1) count as one speaker heard on both; the quieter copy is dropped.
-# 0 = off.
+# With split_channels, a line is one speaker heard on both sides, and dropped, when at least
+# this share (0-1) of its text is in the louder other side's lines overlapping it. 0 = off.
 split_dedupe = 0.6
 
 [vad]

@@ -277,46 +277,91 @@ def _norm(s):
     return re.sub(r"[\W_]+", "", s).lower()
 
 
-class Crosstalk:
-    """With split channels each side usually hears the other's speaker too, just quieter. A
-    final that overlaps in time with a similar line from the other side is the same speech;
-    only the louder copy is kept."""
+@dataclass
+class Heard:
+    side: int
+    start: float
+    end: float
+    norm: str
+    text: str
+    # Loudness every ENV_S seconds from start.
+    env: np.ndarray
 
-    def __init__(self, similarity, sink, translator):
-        self.similarity = similarity
+    ENV_S = 0.1
+
+    def loudness(self, a, b):
+        i, j = int((a - self.start) / self.ENV_S), int(np.ceil((b - self.start) / self.ENV_S))
+        part = self.env[max(i, 0):max(j, i + 1)]
+        return float(part.mean()) if len(part) else 0.0
+
+
+class Crosstalk:
+    """With split channels each side usually hears the other's speaker too, just quieter, and
+    often splits the same speech into lines differently. A line is the same speech when most
+    of its text turns up in the other side's lines that are louder where they overlap it;
+    only those are kept. Lines of different lengths are compared over the same stretch of
+    time, since pauses make a long line's average quieter."""
+
+    def __init__(self, share, sink, translator):
+        self.share = share
         self.sink = sink
         self.translator = translator
         self.lock = threading.Lock()
         # Offline, the two sides decode at their own pace and can drift far apart, so keep
-        # lines by count rather than by time. uid -> (side, start, end, normalized text, rms, text)
+        # lines by count rather than by time.
         self.lines = collections.OrderedDict()
+        # Lines kept as the copy of something dropped: dropping them too would lose that speech.
+        self.kept = set()
+
+    def _across(self, h):
+        """Lines from the other side overlapping h, in order."""
+        over = [l for l in self.lines.values()
+                if l.side != h.side and min(l.end, h.end) - max(l.start, h.start) > 0.2]
+        return sorted(over, key=lambda l: l.start)
+
+    def _echo(self, h):
+        """The louder lines h repeats, or None."""
+        if not h.norm:
+            return None
+        louder = []
+        for l in self._across(h):
+            a, b = max(l.start, h.start), min(l.end, h.end)
+            if l.loudness(a, b) > h.loudness(a, b):
+                louder.append(l)
+        if not louder:
+            return None
+        joined = "".join(l.norm for l in louder)
+        blocks = SequenceMatcher(None, h.norm, joined, autojunk=False).get_matching_blocks()
+        return louder if sum(b.size for b in blocks) >= self.share * len(h.norm) else None
 
     def keep(self, side, uid, start, end, text, audio):
-        """False if the line repeats a louder one from the other side. A quieter line it
-        repeats is dropped instead."""
-        rms = float(np.sqrt(np.mean(np.square(audio))))
-        t = _norm(text)
+        """False if the line repeats louder ones from the other side. Quieter lines there that
+        it (with its own side's lines) repeats are dropped."""
+        n = int(Heard.ENV_S * SR)
+        frames = audio[:len(audio) // n * n].reshape(-1, n) if len(audio) >= n else audio.reshape(1, -1)
+        h = Heard(side, start, end, _norm(text), text, np.sqrt(np.mean(np.square(frames), axis=1)))
         beaten = []
         with self.lock:
-            for u, (s, a, b, ot, orms, otext) in list(self.lines.items()):
-                if s == side or min(b, end) - max(a, start) < 0.5 * min(b - a, end - start):
-                    continue
-                if SequenceMatcher(None, t, ot, autojunk=False).ratio() < self.similarity:
-                    continue
-                if rms <= orms:
-                    dlog(f"crosstalk: dropping {text!r}, quieter copy of {otext!r}")
-                    return False
-                dlog(f"crosstalk: dropping {otext!r}, quieter copy of {text!r}")
-                beaten.append(u)
-                del self.lines[u]
             self.lines.pop(uid, None)
-            self.lines[uid] = (side, start, end, t, rms, text)
+            self.lines[uid] = h
+            # A line from either side can only turn out to be a copy once the other side's
+            # lines covering it are in, which can be this one.
+            uids = {id(l): u for u, l in self.lines.items()}
+            for x in [h, *self._across(h)]:
+                u = uids[id(x)]
+                if u in self.kept or (louder := self._echo(x)) is None:
+                    continue
+                dlog(f"crosstalk: dropping {x.text!r}, quieter copy of {' '.join(l.text for l in louder)!r}")
+                del self.lines[u]
+                beaten.append(u)
+                self.kept.update(uids[id(l)] for l in louder)
             while len(self.lines) > 500:
-                self.lines.popitem(last=False)
+                self.kept.discard(self.lines.popitem(last=False)[0])
         for u in beaten:
-            self.translator.drop(u)
-            self.sink.drop(u)
-        return True
+            if u != uid:
+                self.translator.drop(u)
+                self.sink.drop(u)
+        return uid not in beaten
 
 
 class Transcriber(threading.Thread):
