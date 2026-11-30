@@ -29,20 +29,43 @@ uv sync --python /usr/bin/python3.12
 ## Usage
 
 ```sh
-./sublay.py                            # live overlay (same as --live); Ctrl+C to quit
+./sublay.py                            # live mode (same as --live), nothing loaded yet; Ctrl+C to quit
+./sublay.py -p ja                      # live mode with profiles/ja.toml merged over config.toml
 ./sublay.py -p ja --translator vntl
 ./sublay.py --live-file clip.mkv       # feed a media file instead of system audio
 ./sublay.py --split                    # left and right channels as separate speakers
 ./sublay.py --live-no-partial          # only translate finished lines
 ./sublay.py --debug                    # log partials, drops and join decisions
-./sublay.py -p ja                      # merge profiles/ja.toml over config.toml (ja, ru, zh)
 ./profiles/ja.toml --subs clip.mkv     # same as ./sublay.py -p ja --subs clip.mkv
 ```
 
+### Live mode
+
+Live mode is made to run in the background all the time (start it with your session). Plain
+`./sublay.py` loads nothing: no models, no llama-server, no audio capture, just a tray icon
+and the local server for images, the browser extension and `--subs`. Pick what to load from
+the tray's *Profile* menu: *Default* (`config.toml` alone), one of `profiles/`, or *Disable*
+to unload again. `-p` or any model option on the command line loads that setup at startup.
+
+The icon is grey with nothing loaded, pulses while loading, is yellow while listening and
+dimmed with a pause mark while paused. Left-clicking it pauses or resumes listening, or, with
+nothing loaded, loads the profile last picked (remembered in
+`~/.config/sublay/state.toml`). The menu also has *Translate clipboard image*, *Translate
+region…*, *Pause listening* (stops capturing audio altogether) and *Reset listening* (starts
+over as if just launched: the line being heard, the VAD's state and the translation context
+are forgotten).
+
+`--subs` hands its job to a running live mode instead of loading the models a second time. Live
+mode queues it, loads the profile and models it asks for (pausing listening meanwhile), and
+the command prints the job's log as it goes; Ctrl+C cancels the job. Jobs for the models
+already loaded go first, as long as no job for other models was waiting before them. After
+the last one live mode keeps those models a while (`[live] grace_secs`) in case more come, then
+goes back to what it had loaded, or to nothing.
+
 ### Subtitling files
 
-These run as fast as the GPU allows, with no overlay. After transcribing, every line is
-retranslated knowing the lines that follow it.
+These run as fast as the GPU allows, with no overlay (in live mode when that's running, see
+above). After transcribing, every line is retranslated knowing the lines that follow it.
 
 ```sh
 ./sublay.py --subs clip.mkv                         # clip.eng.vtt, clip.mul.vtt, clip.jpn.vtt
@@ -79,22 +102,19 @@ their text, and text the OCR isn't sure about (most sound effects) is left alone
 ./sublay.py --image region                 # drag over part of the screen; the result covers it
 ```
 
-With a live instance running, `--image` hands the image to it and returns at once; otherwise
-it starts llama-server itself, translates, and stops it again. If another sublay holds the GPU
-(`--subs`, or live mode still loading), it waits for it, and goes to live mode as soon as that
-answers. Bind these to keys in your desktop if you want shortcuts; sublay has no global
-keybinds.
+With a live instance running, `--image` hands the image to it and returns at once, translated
+with the profile loaded there (and refused if there is none); otherwise it starts llama-server
+itself, translates, and stops it again. If another sublay holds the GPU (`--subs`, or live
+mode loading a profile), it waits for it, and goes to live mode as soon as that answers.
+Bind these to keys in your desktop if you want shortcuts; sublay has no global keybinds.
 
 In the window, click or Space toggles the original, hovering a text shows it and its
 translation, the right-click menu copies the image or text or saves it, and Esc or Q closes.
 Region mode takes a screenshot with spectacle, grim or gnome-screenshot (`[image] capture`
 for something else) and places the window right over the selected area.
 
-Live mode adds a tray icon with *Translate clipboard image*, *Translate region…*, *Pause
-listening* (stops capturing audio altogether), *Reset listening* (starts over as if just
-launched: the line being heard, the VAD's state and the translation context are forgotten)
-and *Quit*. Left-clicking the icon pauses or resumes too; it's grey while paused. Images
-translate on a second llama-server slot, so subtitles keep going meanwhile, a little slower.
+In live mode, the tray menu translates the clipboard image or a region too. Images translate
+on a second llama-server slot, so subtitles keep going meanwhile, a little slower.
 
 `--fetch` gets the OCR models and LaMa (for erasing text from busy backgrounds; ~200 MB,
 skipped with `[image] inpaint = "fill"`). Only Japanese is tuned and tested; the `ru` profile
@@ -105,7 +125,7 @@ switches to a Cyrillic recognizer. OCR, erasing and drawing settings are under `
 `extension/` is a Firefox add-on: right-click an image → *Translate image* sends it to the
 running live instance and swaps the translation into the page, at the same size. The menu
 then toggles between *Show original image* and *Show translated image*; hovering the image
-shows the translated text. It only works while `./sublay.py --live` runs, which serves it on
+shows the translated text. It only works while live mode runs with a profile loaded; it's served on
 `127.0.0.1:8738` (`[image] port`; the add-on's preferences take the same port and show whether
 sublay answers).
 

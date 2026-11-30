@@ -10,8 +10,8 @@ async function check(port) {
     const r = await fetch(`http://127.0.0.1:${port}/health`);
     const body = await r.json();
     status.textContent = body.translate
-      ? "sublay is running"
-      : "sublay is running, but with translation off";
+      ? `sublay is running${body.active !== undefined ? ` (${body.active || "Default"})` : ""}`
+      : `sublay is running, but can't translate: ${body.unavailable || "translation is off"}`;
   } catch {
     status.textContent = `nothing answers on 127.0.0.1:${port}; is ./sublay.py --live running?`;
   }
