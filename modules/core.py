@@ -218,6 +218,11 @@ class Capture(threading.Thread):
         else:
             cmd = ["parec", f"--device={self.cfg['audio']['source']}", "--format=float32le",
                    f"--rate={SR}", f"--channels={channels}", "--latency-msec=30", "--raw"]
+        if not self.cfg["audio"].get("file"):
+            # Started paused: no parec until listening (the desktop shows a recording indicator).
+            self.listening.wait()
+            if self.stopped:
+                return
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
         nbytes = self.frame * 4 * channels
         pending_p = collections.deque()

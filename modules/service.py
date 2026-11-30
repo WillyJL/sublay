@@ -330,10 +330,13 @@ class Service(QtCore.QObject):
             return
         pipeline = core.Pipeline(cfg, QtSink(self.bridge), live=True, engine=self.engine)
         self._gui(lambda: self._make_overlay(cfg))
+        if home.paused:
+            pipeline.pause(True)
+            self._gui(lambda: self.overlay.set_paused(True))
         with self.cv:
-            self.live, self.live_ident, self.live_paused = pipeline, home.ident(), False
+            self.live, self.live_ident, self.live_paused = pipeline, home.ident(), home.paused
         pipeline.start()
-        log(f"listening with {profile_name(home.profile)}")
+        log(f"{'loaded, paused,' if home.paused else 'listening'} with {profile_name(home.profile)}")
         if cfg["overlay"]["ready_secs"] and not home.paused:
             via = f" + {cfg['translate']['model']}" if cfg["translate"]["enabled"] else ""
             text = f"sublay: {profile_name(home.profile)} ({cfg['stt']['model']}{via})"
