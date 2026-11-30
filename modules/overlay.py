@@ -78,14 +78,16 @@ class Overlay(QtWidgets.QWidget):
         self.lines = collections.OrderedDict()
         self.hide_timer = QtCore.QTimer(self, singleShot=True, timeout=self.hide)
         self.status_text = ""
-        self.muted = False
+        self.paused = False
         self.status_timer = QtCore.QTimer(self, singleShot=True, timeout=lambda: self.status(""))
         self.render()
 
-    def set_muted(self, muted):
-        """Hidden subtitles keep coming in, just not shown."""
-        self.muted = muted
-        if muted:
+    def set_paused(self, paused):
+        """Lines from before the pause (and any still finishing during it) are not shown again."""
+        self.paused = paused
+        self.lines.clear()
+        self.status_text = ""
+        if paused:
             self.hide()
         else:
             self.render()
@@ -153,7 +155,7 @@ class Overlay(QtWidgets.QWidget):
         g = self.screen_geo
         self.move(g.x() + (g.width() - self.width()) // 2,
                   g.y() + g.height() - self.o["bottom_margin"] - self.height())
-        if (any(visible) or draft or self.status_text) and not self.muted:
+        if (any(visible) or draft or self.status_text) and not self.paused:
             self.show()
             if self.o["hide_after"]:
                 self.hide_timer.start(int(self.o["hide_after"] * 1000))
@@ -209,7 +211,7 @@ def run(cfg):
             translate = lambda data: image.translate_image(data, cfg, pipeline.server.port)
         server = control.serve(cfg, translate, lambda data, title, region: windows.translate(
             data, title, translate, region))
-        tray = gui.Tray(cfg, windows, translate, overlay)  # kept alive for the loop
+        tray = gui.Tray(cfg, windows, translate, overlay, pipeline)  # kept alive for the loop
         pipeline.start()
         log("running; Ctrl+C to quit")
         if cfg["overlay"]["ready_secs"]:

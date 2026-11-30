@@ -165,6 +165,10 @@ class Capture(threading.Thread):
         self.current = None
         self.pos = 0
         self.proc = None
+        self.listening = threading.Event()
+        self.listening.set()
+        self.restart = False
+        self.stopped = False
 
     def snapshot(self):
         with self.lock:
@@ -193,8 +197,21 @@ class Capture(threading.Thread):
         pending_p = collections.deque()
         pending_a = collections.deque()
         silence = speech = 0
+        deaf = False
         while True:
             buf = self.proc.stdout.read(nbytes)
+            if len(buf) < nbytes and self.restart:
+                # parec stopped by pause(): start it again once listening resumes.
+                self.restart = False
+                self.proc.wait()
+                self._forget()
+                pending_a.clear()
+                pending_p.clear()
+                self.listening.wait()
+                if self.stopped:
+                    return
+                self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+                continue
             if len(buf) < nbytes:
                 log("audio capture ended")
                 with self.lock:
@@ -202,6 +219,15 @@ class Capture(threading.Thread):
                 if u:
                     self.on_final(u.uid, u.audio(), u.start, u.start + len(u.frames), False, u.probs)
                 return
+            if not self.listening.is_set():
+                # A file keeps playing while paused, unheard, so resuming doesn't start it over.
+                if not deaf:
+                    self._forget()
+                    pending_a.clear()
+                    pending_p.clear()
+                    deaf = True
+                continue
+            deaf = False
             a = np.frombuffer(buf, np.float32)
             a = a.copy() if self.channel < 0 else a[self.channel::2].copy()
             pending_a.append(a)
@@ -278,7 +304,30 @@ class Capture(threading.Thread):
                 elif discard is not None:
                     self.on_final(discard, None, 0, 0, False, ())
 
+    def _forget(self):
+        """Drop the line being heard and what the VAD remembers, for a fresh start after a pause."""
+        with self.lock:
+            u, self.current = self.current, None
+        if u:
+            self.on_final(u.uid, None, 0, 0, False, ())
+        self.preroll.clear()
+        self.vad.stream_reset()
+        self.quiet = 0
+        self.env = 1e-4
+
+    def pause(self, paused):
+        """Paused: parec is stopped, so nothing is transcribed and the line being heard is dropped."""
+        if not paused:
+            self.listening.set()
+            return
+        self.listening.clear()
+        if self.proc and not self.cfg["audio"].get("file"):
+            self.restart = True
+            self.proc.terminate()
+
     def stop(self):
+        self.stopped = True
+        self.listening.set()
         if self.proc:
             self.proc.terminate()
 
@@ -927,6 +976,10 @@ class Pipeline:
             t.start()
         for c in self.captures:
             c.start()
+
+    def pause(self, paused):
+        for c in self.captures:
+            c.pause(paused)
 
     def wait(self):
         for t in self.transcribers:

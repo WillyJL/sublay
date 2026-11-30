@@ -417,20 +417,21 @@ def _icon():
 
 
 class Tray(QtWidgets.QSystemTrayIcon):
-    """Live mode's tray icon: translate the clipboard image or a screen region, hide the
-    subtitles, quit."""
+    """Live mode's tray icon: translate the clipboard image or a screen region, pause
+    listening, quit."""
 
-    def __init__(self, cfg, windows, translate, overlay):
+    def __init__(self, cfg, windows, translate, overlay, pipeline):
         super().__init__(_icon())
-        self.cfg, self.windows, self.translate, self.overlay = cfg, windows, translate, overlay
+        self.cfg, self.windows, self.translate = cfg, windows, translate
+        self.overlay, self.pipeline = overlay, pipeline
         self.setToolTip("sublay")
         m = QtWidgets.QMenu()
         clip = m.addAction("Translate clipboard image", self._clipboard)
         clip.setEnabled(translate is not None)
         region = m.addAction("Translate region…", lambda: QtCore.QTimer.singleShot(300, self._region))
         region.setEnabled(translate is not None)
-        self.hide_subs = m.addAction("Hide subtitles", self._toggle_subs)
-        self.hide_subs.setCheckable(True)
+        self.pause_action = m.addAction("Pause listening", self._toggle_pause)
+        self.pause_action.setCheckable(True)
         m.addSeparator()
         m.addAction("Quit", app().quit)
         self.menu = m
@@ -455,5 +456,9 @@ class Tray(QtWidgets.QSystemTrayIcon):
                 self.windows.translate(data, "region", self.translate, rect)
         pick_region(self.cfg, done)
 
-    def _toggle_subs(self):
-        self.overlay.set_muted(self.hide_subs.isChecked())
+    def _toggle_pause(self):
+        paused = self.pause_action.isChecked()
+        self.pipeline.pause(paused)
+        self.overlay.set_paused(paused)
+        self.setToolTip("sublay (paused)" if paused else "sublay")
+        log("paused" if paused else "listening again")
