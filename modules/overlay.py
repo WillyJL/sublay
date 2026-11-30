@@ -137,7 +137,10 @@ class Overlay(QtWidgets.QWidget):
                 self._style(tr, "", "")
                 continue
             sticky = v["widths"] if not v["tr_final"] else None
-            self._style(src, v["src"], self.o["source_color"] if v["final"] else self.o["partial_color"], sticky)
+            # A line already in the target language shows once, as the translation.
+            same = v["tr"] == v["src"]
+            self._style(src, "" if same else v["src"], self.o["source_color"] if v["final"] else self.o["partial_color"],
+                        sticky)
             self._style(tr, v["tr"], self.o["translation_color"] if v["tr_final"] else self.o["partial_color"],
                         sticky, reserve=self.translating)
         if self.status_text:

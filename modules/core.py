@@ -859,8 +859,8 @@ class Translator(threading.Thread):
             self.history = collections.deque((h for h in self.history if h[0] != uid),
                                              maxlen=self.history.maxlen)
         if lang in self.skip:
-            if is_final:
-                self.sink.translation(uid, "", True)
+            # Already in the target language: the line is its own translation.
+            self.sink.translation(uid, text, is_final)
             return
         if not is_final:
             self.last_partial_text = text
