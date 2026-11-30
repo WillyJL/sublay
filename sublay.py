@@ -1,4 +1,4 @@
-#!/usr/bin/env -S sh -c 'exec "$(dirname "$0")/.venv/bin/python" "$0" "$@"'
+#!/usr/bin/env -S sh -c 'f="$(realpath "$0")"; exec "$(dirname "$f")/.venv/bin/python" "$f" "$@"'
 import argparse
 
 from modules import config, core
