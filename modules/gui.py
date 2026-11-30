@@ -446,6 +446,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.pause_action = m.addAction("Pause listening", svc.toggle_pause)
         self.pause_action.setCheckable(True)
         self.reset_action = m.addAction("Reset listening", svc.reset)
+        self.split_action = m.addAction("Split channels", svc.toggle_split)
+        self.split_action.setCheckable(True)
         self.profiles = m.addMenu("Profile")
         group = QtGui.QActionGroup(self.profiles)
         self.profile_actions = {}
@@ -474,6 +476,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.pause_action.setEnabled(st["home"] is not None)
         self.pause_action.setChecked(st["paused"])
         self.reset_action.setEnabled(st["listening"])
+        self.split_action.setEnabled(st["home"] is not None)
+        self.split_action.setChecked(st["split"])
         if a := self.profile_actions.get(st["home"]):
             a.setChecked(True)
         if st["state"] == "loading":

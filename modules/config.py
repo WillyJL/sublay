@@ -34,7 +34,7 @@ def profiles():
 
 def apply(cfg, ov):
     """Command-line overrides (sublay.py's options, by dest) over a loaded config; only the
-    ones given (not None/False) apply."""
+    ones given (not None/False) apply, except split, which False turns off."""
     if ov.get("stt"):
         cfg["stt"]["model"] = ov["stt"]
     if ov.get("stt_context") is not None:
@@ -45,8 +45,8 @@ def apply(cfg, ov):
         cfg["translate"]["model"] = ov["translator"]
     if ov.get("no_translate"):
         cfg["translate"]["enabled"] = False
-    if ov.get("split"):
-        cfg["audio"]["split_channels"] = True
+    if ov.get("split") is not None:
+        cfg["audio"]["split_channels"] = bool(ov["split"])
     if ov.get("live_file"):
         cfg["audio"]["file"] = ov["live_file"]
     if ov.get("live_no_partial"):

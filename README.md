@@ -54,7 +54,7 @@ nothing loaded, loads the profile last picked (remembered in
 `~/.config/sublay/state.toml`). The menu also has *Translate clipboard image*, *Translate
 region…*, *Pause listening* (stops capturing audio altogether) and *Reset listening* (starts
 over as if just launched: the line being heard, the VAD's state and the translation context
-are forgotten).
+are forgotten) and *Split channels* (like `--split`; kept when switching profiles).
 
 `--subs` hands its job to a running live mode instead of loading the models a second time. Live
 mode queues it, loads the profile and models it asks for (pausing listening meanwhile), and

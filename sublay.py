@@ -69,8 +69,10 @@ def main():
         from modules import control
         control.run_image(cfg, args.image, args.output)
         return
-    overrides = {k: getattr(args, k) for k in ("stt", "stt_context", "stt_vocabulary", "translator", "no_translate",
-                                               "split", "live_file", "live_no_partial")}
+    # Flags not given are None, not False: a split of False would turn off a profile's split.
+    overrides = {k: getattr(args, k) if getattr(args, k) is not False else None
+                 for k in ("stt", "stt_context", "stt_vocabulary", "translator", "no_translate", "split", "live_file",
+                           "live_no_partial")}
     if args.subs is None and args.fetch is None:
         # Live mode loads nothing until asked, unless the command line picks a setup.
         from modules import service

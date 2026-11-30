@@ -102,7 +102,9 @@ class Service(QtCore.QObject):
     def set_home(self, profile):
         """profile: a name, "" for config.toml alone, None to unload."""
         with self.cv:
-            self.home = Home(profile)
+            # Split channels is about the audio, not the profile: a choice made in the tray stays.
+            split = {"split": self.home.overrides["split"]} if "split" in self.home.overrides else {}
+            self.home = Home(profile, split)
             self.error = None
             self.cv.notify_all()
         if profile is not None:
@@ -116,6 +118,17 @@ class Service(QtCore.QObject):
             self.home.paused = not self.home.paused
             self.cv.notify_all()
         log("paused" if self.home.paused else "listening again")
+        self.changed.emit()
+
+    def toggle_split(self):
+        with self.cv:
+            cfg = self._home_config()
+            if cfg is None:
+                return
+            split = not cfg["audio"].get("split_channels", False)
+            self.home.overrides["split"] = split
+            self.cv.notify_all()
+        log("split channels" if split else "mixed channels")
         self.changed.emit()
 
     def reset(self):
@@ -132,6 +145,7 @@ class Service(QtCore.QObject):
             return {"state": self.state, "loading": self.loading, "home": self.home.profile,
                     "paused": self.home.paused, "active": self.cfg["_profile"] if self.cfg else None,
                     "foreign": self._foreign(),
+                    "split": bool(self._home_config() and self._home_config()["audio"].get("split_channels")),
                     "translate": not self._unavailable(), "unavailable": self._unavailable(),
                     "error": self.error, "listening": self.live is not None and self.job is None,
                     "job": self.job.profile if self.job else None, "queued": len(self.jobs)}
