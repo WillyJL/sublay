@@ -33,7 +33,7 @@ def main():
     mode.add_argument("--fetch", nargs="*", metavar="KEY",
                       help="download the selected VAD/STT/translator models, the given model keys, or all")
 
-    live = ap.add_argument_group("live overlay options")
+    live = ap.add_argument_group("--live options")
     live.add_argument("--live-file", metavar="MEDIA", help="play a media file through the overlay instead of system audio")
     live.add_argument("--live-no-partial", action="store_true", help="don't translate in-progress lines")
 
