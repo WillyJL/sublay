@@ -417,8 +417,8 @@ def _icon():
 
 
 class Tray(QtWidgets.QSystemTrayIcon):
-    """Live mode's tray icon: translate the clipboard image or a screen region, pause
-    listening, quit."""
+    """Live mode's tray icon: translate the clipboard image or a screen region, pause or
+    reset listening, quit."""
 
     def __init__(self, cfg, windows, translate, overlay, pipeline):
         super().__init__(_icon())
@@ -432,6 +432,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
         region.setEnabled(translate is not None)
         self.pause_action = m.addAction("Pause listening", self._toggle_pause)
         self.pause_action.setCheckable(True)
+        m.addAction("Reset listening", self._reset)
         m.addSeparator()
         m.addAction("Quit", app().quit)
         self.menu = m
@@ -462,3 +463,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.overlay.set_paused(paused)
         self.setToolTip("sublay (paused)" if paused else "sublay")
         log("paused" if paused else "listening again")
+
+    def _reset(self):
+        self.pipeline.reset()
+        self.overlay.clear()
+        log("reset")

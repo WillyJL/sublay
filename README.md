@@ -91,8 +91,10 @@ Region mode takes a screenshot with spectacle, grim or gnome-screenshot (`[image
 for something else) and places the window right over the selected area.
 
 Live mode adds a tray icon with *Translate clipboard image*, *Translate region…*, *Pause
-listening* (stops capturing audio altogether) and *Quit*. Images translate on a second
-llama-server slot, so subtitles keep going meanwhile, a little slower.
+listening* (stops capturing audio altogether), *Reset listening* (starts over as if just
+launched: the line being heard, the VAD's state and the translation context are forgotten)
+and *Quit*. Images translate on a second llama-server slot, so subtitles keep going
+meanwhile, a little slower.
 
 `--fetch` gets the OCR models and LaMa (for erasing text from busy backgrounds; ~200 MB,
 skipped with `[image] inpaint = "fill"`). Only Japanese is tuned and tested; the `ru` profile

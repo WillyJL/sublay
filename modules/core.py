@@ -169,6 +169,7 @@ class Capture(threading.Thread):
         self.listening.set()
         self.restart = False
         self.stopped = False
+        self.forget = False
 
     def snapshot(self):
         with self.lock:
@@ -228,6 +229,11 @@ class Capture(threading.Thread):
                     deaf = True
                 continue
             deaf = False
+            if self.forget:
+                self.forget = False
+                self._forget()
+                pending_a.clear()
+                pending_p.clear()
             a = np.frombuffer(buf, np.float32)
             a = a.copy() if self.channel < 0 else a[self.channel::2].copy()
             pending_a.append(a)
@@ -315,6 +321,10 @@ class Capture(threading.Thread):
         self.quiet = 0
         self.env = 1e-4
 
+    def reset(self):
+        """_forget() on the capture thread, before the next frame."""
+        self.forget = True
+
     def pause(self, paused):
         """Paused: parec is stopped, so nothing is transcribed and the line being heard is dropped."""
         if not paused:
@@ -395,6 +405,11 @@ class Crosstalk:
         self.lines = collections.OrderedDict()
         # Lines kept as the copy of something dropped: dropping them too would lose that speech.
         self.kept = set()
+
+    def reset(self):
+        with self.lock:
+            self.lines.clear()
+            self.kept.clear()
 
     def _across(self, h):
         """Lines from the other side overlapping h, in order."""
@@ -538,6 +553,10 @@ class Transcriber(threading.Thread):
                 continue
             if item is None:
                 return
+            if item == "reset":
+                self.prev = None
+                self.promoted.clear()
+                continue
             self._final(*item)
 
     def _final(self, uid, audio, start, end, forced, probs):
@@ -756,6 +775,13 @@ class Translator(threading.Thread):
                                              maxlen=self.history.maxlen)
             self.cv.notify_all()
 
+    def reset(self):
+        """Translate from here on without the lines before as context."""
+        with self.cv:
+            self.history.clear()
+            self.pending_partial = None
+            self.last_partial_text = None
+
     def partial(self, uid, text, lang):
         if not self.do_partial:
             return
@@ -930,6 +956,9 @@ class NoTranslator:
     def wait_idle(self):
         pass
 
+    def reset(self):
+        pass
+
 
 class Pipeline:
     """Loads the models and wires captures -> transcribers -> translator into sink.
@@ -957,7 +986,7 @@ class Pipeline:
             session, stt_lock, uids = stt_model.session(), threading.Lock(), itertools.count()
             split = cfg["audio"].get("split_channels")
             dedupe = cfg["audio"]["split_dedupe"]
-            crosstalk = Crosstalk(dedupe, sink, self.translator) if split and dedupe else None
+            crosstalk = self.crosstalk = Crosstalk(dedupe, sink, self.translator) if split and dedupe else None
             for channel in (0, 1) if split else (-1,):
                 capture = Capture(cfg, vad_model, uids, channel, realtime=live)
                 t = Transcriber(cfg, session, stt_lock, capture, sink, self.translator, partials=live,
@@ -980,6 +1009,17 @@ class Pipeline:
     def pause(self, paused):
         for c in self.captures:
             c.pause(paused)
+
+    def reset(self):
+        """Start over as if just launched: the line being heard, the VAD's state, line joining,
+        crosstalk matching and the translation context are all forgotten."""
+        for c in self.captures:
+            c.reset()
+        for t in self.transcribers:
+            t.finals.put("reset")
+        if self.crosstalk:
+            self.crosstalk.reset()
+        self.translator.reset()
 
     def wait(self):
         for t in self.transcribers:

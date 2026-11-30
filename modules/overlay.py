@@ -85,9 +85,12 @@ class Overlay(QtWidgets.QWidget):
     def set_paused(self, paused):
         """Lines from before the pause (and any still finishing during it) are not shown again."""
         self.paused = paused
+        self.clear()
+
+    def clear(self):
         self.lines.clear()
         self.status_text = ""
-        if paused:
+        if self.paused:
             self.hide()
         else:
             self.render()
