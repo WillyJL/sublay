@@ -164,13 +164,13 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def serve(cfg, translate, show, status, submit=None, drop=None):
-    """Starts the server on [image] port in a daemon thread. translate(data) -> image.Result,
+    """Starts the server on [live] port in a daemon thread. translate(data) -> image.Result,
     raising Unavailable when it can't right now; show(data, title, region) opens a result window,
     over region ([x, y, w, h] in screen coordinates) if given; status() -> a dict for /health,
     whose "unavailable" (why images can't be translated now, if they can't) /show checks first;
     submit(req) queues a --subs job (see service.Job), drop(job) unqueues or stops it. Returns the
     server, or None if the port is taken."""
-    port = cfg["image"]["port"]
+    port = cfg["live"]["port"]
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     except OSError as e:
@@ -239,7 +239,7 @@ def run_image(cfg, src, output):
         image.check(data)
     except image.Image.UnidentifiedImageError:
         raise SystemExit(f"{src}: not an image format sublay can read")
-    port = cfg["image"]["port"]
+    port = cfg["live"]["port"]
     if not live(port):
         lock = core.single_instance(give_up=lambda: live(port), image=True)
         if lock is not None:

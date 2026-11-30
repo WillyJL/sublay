@@ -128,7 +128,7 @@ switches to a Cyrillic recognizer. OCR, erasing and drawing settings are under `
 running live instance and swaps the translation into the page, at the same size. The menu
 then toggles between *Show original image* and *Show translated image*; hovering the image
 shows the translated text. It only works while live mode runs with a profile loaded; it's served on
-`127.0.0.1:8738` (`[image] port`; the add-on's preferences take the same port and show whether
+`127.0.0.1:8738` (`[live] port`; the add-on's preferences take the same port and show whether
 sublay answers).
 
 The add-on isn't signed. To try it until the browser restarts, open `about:debugging` → This

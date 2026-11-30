@@ -237,9 +237,6 @@ min_height = 540
 
 [image]
 # Text in images (--image): CPU OCR, then the translator above, drawn back into the image.
-# Live mode serves images (from --image and the browser extension) and --subs jobs on
-# 127.0.0.1:port.
-port = 8738
 # OCR models, keys into [image.models]; profiles pick a recognizer for their script.
 ocr_det = "ppocrv6_det"
 ocr_rec = "ppocrv6_rec"
@@ -286,6 +283,9 @@ file = "models/cyrillic_PP-OCRv5_rec_mobile.onnx"
 url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/cyrillic_PP-OCRv5_rec_mobile.onnx"
 
 [live]
+# Live mode serves images (from --image and the browser extension) and --subs jobs on
+# 127.0.0.1:port.
+port = 8738
 # After the last --subs job sent to live mode, keep its models loaded this many seconds before
 # going back to what was loaded before, so a batch of jobs doesn't reload them between each.
 grace_secs = 10

@@ -87,9 +87,9 @@ def main():
         return
     if args.subs is not None:
         from modules import control
-        if control.live(cfg["image"]["port"]):
+        if control.live(cfg["live"]["port"]):
             # Live mode runs it on its models, loading this profile for it if need be.
-            control.run_subs(cfg["image"]["port"], {
+            control.run_subs(cfg["live"]["port"], {
                 "media": args.subs, "output": args.output, "mode": args.subs_mode, "track": args.subs_track,
                 "format": args.subs_format, "profile": args.profile or "",
                 **{k: v for k, v in overrides.items() if not k.startswith("live_")}})
