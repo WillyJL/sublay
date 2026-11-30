@@ -398,12 +398,13 @@ class Windows(QtCore.QObject):
         return len(self.windows)
 
 
-def _icon():
+def _icon(on=True):
+    """Yellow while listening, grey while paused."""
     pm = QtGui.QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QtGui.QPainter(pm)
     p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-    p.setBrush(QtGui.QColor("#ffe9a8"))
+    p.setBrush(QtGui.QColor("#ffe9a8" if on else "#9a9a9a"))
     p.setPen(Qt.PenStyle.NoPen)
     p.drawRoundedRect(4, 4, 56, 56, 12, 12)
     f = p.font()
@@ -418,7 +419,7 @@ def _icon():
 
 class Tray(QtWidgets.QSystemTrayIcon):
     """Live mode's tray icon: translate the clipboard image or a screen region, pause or
-    reset listening, quit."""
+    reset listening, quit. Left click pauses or resumes too."""
 
     def __init__(self, cfg, windows, translate, overlay, pipeline):
         super().__init__(_icon())
@@ -437,7 +438,12 @@ class Tray(QtWidgets.QSystemTrayIcon):
         m.addAction("Quit", app().quit)
         self.menu = m
         self.setContextMenu(m)
+        self.activated.connect(self._activated)
         self.show()
+
+    def _activated(self, reason):
+        if reason == QtWidgets.QSystemTrayIcon.ActivationReason.Trigger:
+            self.pause_action.trigger()
 
     def _clipboard(self):
         data = read_clipboard()
@@ -462,6 +468,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.pipeline.pause(paused)
         self.overlay.set_paused(paused)
         self.setToolTip("sublay (paused)" if paused else "sublay")
+        self.setIcon(_icon(not paused))
         log("paused" if paused else "listening again")
 
     def _reset(self):
