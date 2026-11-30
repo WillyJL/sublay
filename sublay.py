@@ -83,6 +83,15 @@ def main():
         core.load_tc(args.verbose)
         service.run(cfg, home)
         return
+    if args.subs is not None:
+        from modules import control
+        if control.live(cfg["image"]["port"]):
+            # Live mode runs it on its models, loading this profile for it if need be.
+            control.run_subs(cfg["image"]["port"], {
+                "media": args.subs, "output": args.output, "mode": args.subs_mode, "track": args.subs_track,
+                "format": args.subs_format, "profile": args.profile or "",
+                **{k: v for k, v in overrides.items() if not k.startswith("live_")}})
+            return
     lock = core.single_instance()  # held until exit
     config.apply(cfg, overrides)
     if args.fetch is not None:

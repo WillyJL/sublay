@@ -488,6 +488,12 @@ class Tray(QtWidgets.QSystemTrayIcon):
             else:
                 self.setIcon(_icon("paused" if st["paused"] or not st["listening"] else "on"))
                 tip = f"sublay: {profile_name(st['active'])}{' (paused)' if st['paused'] else ''}"
+                if st["job"] is not None:
+                    tip = f"sublay: {profile_name(st['active'])}, subs job"
+                    if st["queued"]:
+                        tip += f" ({st['queued']} queued)"
+                if st["home"] != st["active"]:
+                    tip += f"\nthen {'nothing loaded' if st['home'] is None else profile_name(st['home'])}"
         if st["error"]:
             tip += f"\n{st['error']}"
         self.setToolTip(tip)

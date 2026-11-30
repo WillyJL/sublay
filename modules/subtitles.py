@@ -271,9 +271,38 @@ def write_vtt(path, cues, track):
     Path(path).write_text("\n".join(out), encoding="utf-8")
 
 
+# Set while run() works for a client of live mode, which can cancel it: the ffmpeg processes
+# started meanwhile are killed then. Live mode runs one job at a time.
+_cancel = None
+_procs = set()
+
+
+def _check():
+    if _cancel is not None and _cancel.is_set():
+        raise SystemExit("cancelled")
+
+
+def _run(cmd, capture_output=False, text=False, timeout=None):
+    """subprocess.run that a cancelled job kills."""
+    _check()
+    pipe = subprocess.PIPE if capture_output else None
+    with subprocess.Popen(cmd, stdout=pipe, stderr=pipe, text=text) as p:
+        _procs.add(p)
+        try:
+            out, err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            raise
+        finally:
+            _procs.discard(p)
+    _check()
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
 def probe(path):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
-                       capture_output=True, text=True)
+    r = _run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
+             capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(f"ffprobe failed on {path}: {r.stderr.strip()}")
     return json.loads(r.stdout)
@@ -297,7 +326,7 @@ def video_bitrate(info, v):
 
 
 def _encoders():
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True)
+    r = _run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True)
     return set(re.findall(r"^ \S{6} (\S+)", r.stdout, re.M))
 
 
@@ -328,13 +357,13 @@ def hw_encoder(cfg, codec, pix_fmt, w, h):
             frame = Path(tmp) / "probe.mkv"
             test += ["-c:v", enc, "-frames:v", "1", str(frame)]
             try:
-                if subprocess.run(test, capture_output=True, timeout=30).returncode:
+                if _run(test, capture_output=True, timeout=30).returncode:
                     continue
             except subprocess.TimeoutExpired:
                 continue
             # radeonsi's av1_vaapi pads to its block size without signalling the crop.
-            r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(frame), "-vf", "showinfo", "-f", "null", "-"],
-                               capture_output=True, text=True)
+            r = _run(["ffmpeg", "-hide_banner", "-i", str(frame), "-vf", "showinfo", "-f", "null", "-"],
+                     capture_output=True, text=True)
             got = re.search(r" s:(\d+)x(\d+) ", r.stderr)
             if got and (int(got[1]), int(got[2])) == (w, h):
                 return kind, dev, enc, fmt
@@ -378,7 +407,7 @@ def _rate_control(encoder, kind, flag, q):
 
 
 def _has_vmaf():
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True)
+    r = _run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True)
     return " libvmaf " in r.stdout
 
 
@@ -410,7 +439,7 @@ def _references(media, info, v, vf, tmp, b):
         cmd = ["ffmpeg", "-v", "error", "-y", *(["-ss", f"{ss:.3f}", "-copyts"] if ss is not None else []),
                "-i", str(media), *(["-t", str(t)] if t else []), "-map", f"0:{v['index']}",
                "-vf", f"{vf},setpts=PTS-STARTPTS", "-c:v", "ffv1", "-pix_fmt", pix, "-fps_mode", "passthrough", str(ref)]
-        if subprocess.run(cmd).returncode:
+        if _run(cmd).returncode:
             raise SystemExit("ffmpeg failed to cut quality samples")
         refs.append(ref)
     return refs
@@ -421,9 +450,9 @@ def _last_line(text):
 
 
 def _vmaf(dist, ref):
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(dist), "-i", str(ref), "-lavfi",
-                        f"libvmaf=n_threads={os.cpu_count()}", "-f", "null", "-"],
-                       capture_output=True, text=True)
+    r = _run(["ffmpeg", "-hide_banner", "-i", str(dist), "-i", str(ref), "-lavfi",
+              f"libvmaf=n_threads={os.cpu_count()}", "-f", "null", "-"],
+             capture_output=True, text=True)
     m = re.search(r"VMAF score: ([\d.]+)", r.stderr)
     if not m:
         raise EncodeError(f"vmaf failed: {_last_line(r.stderr)}")
@@ -442,7 +471,7 @@ def _search(refs, enc, quality, target, tmp):
             dist = Path(tmp) / f"dist{i}.mkv"
             cmd = ["ffmpeg", "-v", "error", "-y", *pre, "-i", str(ref), *(["-vf", suffix[1:]] if suffix else []),
                    *args, *_rate_control(encoder, kind, flag, q), "-an", str(dist)]
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = _run(cmd, capture_output=True, text=True)
             if r.returncode:
                 raise EncodeError(_last_line(r.stderr))
             total += _vmaf(dist, ref)
@@ -505,7 +534,7 @@ def burn(cfg, media, ass, out, info):
             log(f"burning in with {where} at {how}")
             cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y", *pre, "-i", str(media), *maps,
                    "-vf", f"{vf}{suffix}", *args, *rc, *tail]
-            if subprocess.run(cmd).returncode == 0:
+            if _run(cmd).returncode == 0:
                 new = video_bitrate(probe(out), video_stream(probe(out)))
                 log(f"video at {new // 1000} kb/s, source {rate // 1000} kb/s")
                 return
@@ -532,7 +561,7 @@ def embed(cfg, media, files, out, info, codec, langs):
                 f"-metadata:s:s:{idx}", f"title={title}", f"-metadata:s:s:{idx}", f"handler_name={title}",
                 f"-disposition:s:{idx}", "default" if i == 0 else "0"]
     cmd.append(str(out))
-    if subprocess.run(cmd).returncode:
+    if _run(cmd).returncode:
         raise SystemExit("ffmpeg failed to embed subtitles")
 
 
@@ -553,6 +582,7 @@ def refine(translator, lines, cfg):
     history = []
     log(f"second pass: retranslating {len(todo)} lines with {n_after} lines of lookahead")
     for i, line in enumerate(todo):
+        _check()
         after = [l.src for l in todo[i + 1:i + 1 + n_after]]
         try:
             out = translator.translate(line.src, history[-n_before:] if n_before else [], after)
@@ -574,7 +604,31 @@ def _lang(code):
     return LANGS.get(code, ("und", code.upper() if code else "Original"))
 
 
-def run(cfg, mode, media, output, track, fmt=None):
+def run(cfg, mode, media, output, track, fmt=None, engine=None, cancel=None):
+    """engine: a loaded core.Engine to use instead of loading one. cancel: an Event that stops
+    the job as soon as it's set (SystemExit("cancelled"))."""
+    global _cancel
+    _cancel = cancel
+    done = threading.Event()
+    running = []
+    if cancel is not None:
+        def watch():
+            while not done.wait(0.2):
+                if cancel.is_set():
+                    for p in list(_procs):
+                        p.kill()
+                    for pipeline in running:
+                        pipeline.stop()
+                    return
+        threading.Thread(target=watch, daemon=True).start()
+    try:
+        _run_job(cfg, mode, media, output, track, fmt, engine, running)
+    finally:
+        done.set()
+        _cancel = None
+
+
+def _run_job(cfg, mode, media, output, track, fmt, engine, running):
     media = Path(media)
     if not media.is_file():
         raise SystemExit(f"no such file: {media}")
@@ -614,10 +668,13 @@ def run(cfg, mode, media, output, track, fmt=None):
 
     cfg["audio"]["file"] = str(media)
     sink = Collector()
-    pipeline = core.Pipeline(cfg, sink, live=False)
+    pipeline = core.Pipeline(cfg, sink, live=False, engine=engine)
+    running.append(pipeline)
     try:
+        _check()
         pipeline.start()
         pipeline.wait()
+        _check()
         lines = sorted((l for l in sink.lines.values() if l.src), key=lambda l: l.start)
         if translating and s["second_pass"] and lines:
             if pipeline.translator.m["style"] == "vntl" or not pipeline.translator.m.get("system"):
@@ -626,6 +683,7 @@ def run(cfg, mode, media, output, track, fmt=None):
                 refine(pipeline.translator, lines, cfg)
     finally:
         pipeline.stop()
+    _check()
     if not lines:
         raise SystemExit("no speech found")
 

@@ -1,14 +1,18 @@
-"""Live mode as a long-running service: a tray and the image server that are always up, and a
-profile that is loaded, switched and unloaded while it runs."""
+"""Live mode as a long-running service: a tray and the image server that are always up, a
+profile that is loaded, switched and unloaded while it runs, and a queue of --subs jobs from the
+command line that run on its models, switching profile as needed and back after."""
+import itertools
 import json
+import queue
 import signal
 import sys
 import threading
+import time
 
 from PyQt6 import QtCore, QtWidgets
 from PyQt6.QtCore import Qt
 
-from . import config, control, core, gui, image
+from . import config, control, core, gui, image, subtitles
 from .core import log
 from .gui import profile_name
 from .overlay import Bridge, Overlay, QtSink
@@ -25,6 +29,33 @@ class Home:
 
     def ident(self):
         return (self.profile, json.dumps(self.overrides, sort_keys=True))
+
+
+class Job:
+    """A --subs run for a client; what it logs goes to the client through out."""
+    ids = itertools.count(1)
+
+    def __init__(self, req):
+        self.id = next(self.ids)
+        self.profile = req.get("profile") or ""
+        overrides = {k: req.get(k) for k in ("stt", "stt_context", "stt_vocabulary", "translator", "no_translate",
+                                             "split")}
+        try:
+            self.cfg = config.apply(config.load(self.profile or None), overrides)
+        except SystemExit as e:
+            raise ValueError(str(e.code)) from None
+        self.cfg["_profile"] = self.profile
+        self.key = core.engine_key(self.cfg)
+        self.media, self.output = req["media"], req.get("output")
+        self.mode, self.track, self.fmt = req.get("mode") or "file", req.get("track"), req.get("format")
+        self.out = queue.Queue()
+        self.cancel = threading.Event()
+
+    def say(self, line):
+        self.out.put({"log": line})
+
+    def finish(self, error=None):
+        self.out.put({"done": True, "error": error})
 
 
 class Service(QtCore.QObject):
@@ -46,6 +77,12 @@ class Service(QtCore.QObject):
         self.live_ident = None
         self.live_paused = False
         self.lock = None
+        self.jobs = []  # queued, oldest first
+        self.job = None  # running
+        # Jobs that run before a switch: those for the loaded models queued while no job for other
+        # models waited. Later ones go after the switch, so no job waits forever.
+        self.batch = set()
+        self.grace = base_cfg["live"]["grace_secs"]
         self.image_users = 0
         self.error = None
         self.overlay = None
@@ -94,7 +131,37 @@ class Service(QtCore.QObject):
             return {"state": self.state, "loading": self.loading, "home": self.home.profile,
                     "paused": self.home.paused, "active": self.cfg["_profile"] if self.cfg else None,
                     "translate": not self._unavailable(), "unavailable": self._unavailable(),
-                    "error": self.error, "listening": self.live is not None}
+                    "error": self.error, "listening": self.live is not None and self.job is None,
+                    "job": self.job.profile if self.job else None, "queued": len(self.jobs)}
+
+    # Jobs (HTTP threads)
+
+    def submit(self, req):
+        """Queues a --subs job (ValueError for a bad request) and returns it."""
+        job = Job(req)
+        with self.cv:
+            if self.quitting:
+                raise ValueError("live mode is quitting")
+            ahead = len(self.jobs) + (self.job is not None)
+            loaded = self.engine.key if self.engine else None
+            if job.key == loaded and all(j.key == loaded for j in self.jobs):
+                self.batch.add(job.id)
+            self.jobs.append(job)
+            self.cv.notify_all()
+        if ahead:
+            job.say(f"queued, {ahead} ahead")
+        log(f"subs job {job.id}: {job.media} ({profile_name(job.profile)})")
+        self.changed.emit()
+        return job
+
+    def drop(self, job):
+        """The client went away: unqueue the job, or stop it if it's running."""
+        job.cancel.set()
+        with self.cv:
+            if job in self.jobs:
+                self.jobs.remove(job)
+                log(f"subs job {job.id} dropped")
+        self.changed.emit()
 
     def _unavailable(self):
         """Why images can't be translated right now, or None. Under cv."""
@@ -107,7 +174,11 @@ class Service(QtCore.QObject):
     def quit(self):
         with self.cv:
             self.quitting = True
+            jobs, self.jobs = self.jobs + [self.job] * (self.job is not None), []
             self.cv.notify_all()
+        for job in jobs:
+            job.cancel.set()
+            job.finish("live mode quit")
         # The worker may be stuck in a load; whatever exists now is torn down here, and
         # llama-servers are stopped at exit regardless.
         live, engine = self.live, self.engine
@@ -150,14 +221,56 @@ class Service(QtCore.QObject):
             return self.engine is None
         return self.live is not None and self.live_ident == h.ident() and self.live_paused == h.paused
 
+    def _pick(self):
+        """The next job, preferring the loaded models within the batch. Under cv."""
+        loaded = self.engine.key if self.engine else None
+        job = next((j for j in self.jobs if j.key == loaded and j.id in self.batch), None)
+        if job is None:
+            # Switching: the batch is every queued job for the models switched to.
+            job = self.jobs[0]
+            self.batch = {j.id for j in self.jobs if j.key == job.key}
+        self.jobs.remove(job)
+        self.batch.discard(job.id)
+        return job
+
     def _loop(self):
+        grace_until = grace_home = None
         while True:
             with self.cv:
-                while not self.quitting and self._at_home():
+                while not self.quitting and not self.jobs:
+                    if grace_until is not None:
+                        # Kept for more jobs a while; a choice made in the tray meanwhile ends it.
+                        left = grace_until - time.monotonic()
+                        if left > 0 and self.home.ident() + (self.home.paused,) == grace_home:
+                            self.cv.wait(left)
+                            continue
+                        grace_until = None
+                    if not self._at_home():
+                        break
                     self.cv.wait()
                 if self.quitting:
                     return
+                job = self._pick() if self.jobs else None
+                if job:
+                    self.job = job
+                    grace_until = None
                 home = Home(self.home.profile, dict(self.home.overrides), self.home.paused)
+            if job:
+                self._run_job(job)
+                with self.cv:
+                    self.job = None
+                    idle = not self.jobs
+                    home_key = None
+                    if self.home.profile is not None:
+                        try:
+                            home_key = core.engine_key(self._home_cfg(self.home))
+                        except SystemExit:
+                            pass
+                    if idle and self.grace > 0 and (self.engine and self.engine.key) != home_key:
+                        grace_until = time.monotonic() + self.grace
+                        grace_home = self.home.ident() + (self.home.paused,)
+                self.changed.emit()
+                continue
             try:
                 self._go(home)
             except BaseException as e:
@@ -179,7 +292,8 @@ class Service(QtCore.QObject):
             return
         cfg = self._home_cfg(home)
         self._stop_live()
-        if not self._ensure(cfg, home.profile):
+        wanted = home.ident()
+        if not self._ensure(cfg, home.profile, lambda: self.home.ident() != wanted):
             return
         pipeline = core.Pipeline(cfg, QtSink(self.bridge), live=True, engine=self.engine)
         self._gui(lambda: self._make_overlay(cfg))
@@ -209,31 +323,56 @@ class Service(QtCore.QObject):
         live.stop()
         self._gui(self._drop_overlay)
 
-    def _ensure(self, cfg, profile):
-        """Loads an engine for cfg unless the loaded one fits; False if given up on (quitting,
-        or the user chose something else while it waited for the instance lock)."""
+    def _ensure(self, cfg, profile, give_up):
+        """Loads an engine for cfg unless the loaded one fits; False if give_up() while it
+        waited for the instance lock."""
         key = core.engine_key(cfg)
         if self.engine and self.engine.key == key:
             with self.cv:
                 self.cfg = cfg
             return True
+        self._stop_live()
         self._close_engine()
         with self.cv:
             self.state, self.loading = "loading", profile
-            wanted = self.home.ident()
         self.changed.emit()
-        if self.lock is None:
-            self.lock = core.single_instance(give_up=lambda: self.quitting or self.home.ident() != wanted)
+        try:
             if self.lock is None:
-                with self.cv:
-                    self.state, self.loading = "off", None
-                return False
-        log(f"loading {profile_name(profile)}")
-        engine = core.Engine(cfg)
+                self.lock = core.single_instance(give_up=lambda: self.quitting or give_up())
+                if self.lock is None:
+                    with self.cv:
+                        self.state, self.loading = "off", None
+                    return False
+            log(f"loading {profile_name(profile)}")
+            engine = core.Engine(cfg)
+        except BaseException:
+            with self.cv:
+                self.state, self.loading = "off", None
+            raise
         with self.cv:
             self.engine, self.cfg, self.state, self.loading = engine, cfg, "on", None
         self.changed.emit()
         return True
+
+    def _run_job(self, job):
+        """Runs on the job's models, with listening paused (the STT is shared)."""
+        core.log_taps.append(job.say)
+        try:
+            self._pause_live(True)
+            if job.cancel.is_set() or not self._ensure(job.cfg, job.profile, job.cancel.is_set):
+                raise SystemExit("cancelled")
+            log(f"subs job {job.id} running on {profile_name(job.profile)}")
+            subtitles.run(job.cfg, job.mode, job.media, job.output, job.track, job.fmt, engine=self.engine,
+                          cancel=job.cancel)
+            error = None
+        except SystemExit as e:
+            error = e.code if isinstance(e.code, str) else f"exit {e.code}" if e.code else None
+        except Exception as e:
+            error = str(e) or type(e).__name__
+        finally:
+            core.log_taps.remove(job.say)
+        log(f"subs job {job.id} {'failed: ' + error if error else 'done'}")
+        job.finish(error)
 
     def _close_engine(self):
         if self.engine is None:
@@ -279,7 +418,7 @@ def run(base_cfg, home):
     svc = Service(base_cfg, home)
     windows = gui.Windows()
     server = control.serve(base_cfg, svc.translate_image, lambda data, title, region: windows.translate(
-        data, title, svc.translate_image, region), svc.status)
+        data, title, svc.translate_image, region), svc.status, svc.submit, svc.drop)
     tray = gui.Tray(base_cfg, windows, svc)  # kept alive for the loop
     svc.start()
     log("running; Ctrl+C to quit")

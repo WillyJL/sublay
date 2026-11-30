@@ -284,6 +284,11 @@ url = "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
 file = "models/cyrillic_PP-OCRv5_rec_mobile.onnx"
 url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/cyrillic_PP-OCRv5_rec_mobile.onnx"
 
+[live]
+# After the last --subs job sent to live mode, keep its models loaded this many seconds before
+# going back to what was loaded before, so a batch of jobs doesn't reload them between each.
+grace_secs = 10
+
 [overlay]
 # Index into the screen list Qt reports; -1 = primary.
 screen = -1

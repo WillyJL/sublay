@@ -30,8 +30,14 @@ DEBUG = False
 tc = None
 
 
+# Extra receivers of every log line (without the time), e.g. a --subs client of live mode.
+log_taps = []
+
+
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
+    for tap in list(log_taps):
+        tap(" ".join(map(str, a)))
 
 
 def dlog(*a):
@@ -528,6 +534,7 @@ class Transcriber(threading.Thread):
         self.partials = partials
         # (uid, audio, start, end, forced, VAD probabilities) tuples; None once the capture has ended.
         self.finals = queue.Queue()
+        self.stopping = False
         self.min_partial_frames = int(0.5 * SR / capture.frame)
 
     def _short(self, text):
@@ -570,7 +577,7 @@ class Transcriber(threading.Thread):
                         self.promoted[uid] = (text, lang, n)
                         self.translator.partial(uid, text, lang)
                 continue
-            if item is None:
+            if item is None or self.stopping:
                 return
             if item == "reset":
                 self.prev = None
@@ -818,7 +825,7 @@ class Translator(threading.Thread):
     def wait_idle(self):
         """Block until every final handed over so far is translated."""
         with self.cv:
-            self.cv.wait_for(lambda: not self.finals and not self.busy)
+            self.cv.wait_for(lambda: self.stopped or (not self.finals and not self.busy))
 
     def run(self):
         while True:
@@ -1097,6 +1104,9 @@ class Pipeline:
         for c in self.captures:
             c.stop()
         for t in self.transcribers:
+            # Lines still queued are dropped, not transcribed.
+            t.stopping = True
+            t.finals.put(None)
             if t.ident:
                 t.join()
         self.translator.stop()

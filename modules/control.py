@@ -1,10 +1,13 @@
-"""The live instance's local HTTP server, and --image, which uses it when a live instance is
-running and translates on its own otherwise."""
+"""The live instance's local HTTP server, and --image and --subs, which use it when a live
+instance is running and work on their own otherwise."""
 import base64
 import http.client
 import json
 import os
+import queue
+import select
 import signal
+import socket
 import sys
 import threading
 import urllib.parse
@@ -62,7 +65,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._allowed():
             return
         url = urllib.parse.urlsplit(self.path)
-        if url.path not in ("/translate", "/show"):
+        if url.path not in ("/translate", "/show", "/subs"):
             self._reply(404, {"error": "not found"})
             return
         try:
@@ -74,6 +77,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply(413, {"error": "image too large"})
             return
         data = self.rfile.read(n)
+        if url.path == "/subs":
+            self._subs(data)
+            return
         try:
             image.check(data)
         except image.Image.UnidentifiedImageError:
@@ -107,6 +113,48 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._reply(200, {"png": base64.b64encode(res.png).decode(), "w": res.w, "h": res.h, "blocks": res.blocks})
 
+    def _subs(self, data):
+        """Queues a --subs job and streams what it logs as JSON lines, then {"done", "error"}.
+        The job is dropped if the client goes away. Not for the extension: only the CLI."""
+        if self.headers.get("Origin"):
+            self._reply(403, {"error": "origin not allowed"})
+            return
+        try:
+            req = json.loads(data)
+            if not isinstance(req, dict) or not isinstance(req.get("media"), str):
+                raise ValueError("media missing")
+            job = self.server.submit(req)
+        except ValueError as e:
+            self._reply(400, {"error": str(e)})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            while True:
+                try:
+                    msg = job.out.get(timeout=0.5)
+                except queue.Empty:
+                    if self._gone():
+                        raise ConnectionResetError
+                    continue
+                self.wfile.write(json.dumps(msg).encode() + b"\n")
+                self.wfile.flush()
+                if msg.get("done"):
+                    return
+        except OSError:
+            self.server.drop(job)
+
+    def _gone(self):
+        """Whether the client closed its end (only EOF is ever readable: it sends nothing more)."""
+        r, _, _ = select.select([self.connection], [], [], 0)
+        try:
+            return bool(r) and not self.connection.recv(1, socket.MSG_PEEK)
+        except OSError:
+            return True
+
     def do_OPTIONS(self):
         # No CORS: the extension's host permission makes it unnecessary, and web pages get nothing.
         self._reply(405, {"error": "method not allowed"})
@@ -115,12 +163,13 @@ class _Handler(BaseHTTPRequestHandler):
         dlog("http:", fmt % args)
 
 
-def serve(cfg, translate, show, status):
+def serve(cfg, translate, show, status, submit=None, drop=None):
     """Starts the server on [image] port in a daemon thread. translate(data) -> image.Result,
     raising Unavailable when it can't right now; show(data, title, region) opens a result window,
     over region ([x, y, w, h] in screen coordinates) if given; status() -> a dict for /health,
-    whose "unavailable" (why images can't be translated now, if they can't) /show checks first.
-    Returns the server, or None if the port is taken."""
+    whose "unavailable" (why images can't be translated now, if they can't) /show checks first;
+    submit(req) queues a --subs job (see service.Job), drop(job) unqueues or stops it. Returns the
+    server, or None if the port is taken."""
     port = cfg["image"]["port"]
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
@@ -128,7 +177,7 @@ def serve(cfg, translate, show, status):
         log(f"image server not started: 127.0.0.1:{port}: {e.strerror}")
         return None
     srv.daemon_threads = True
-    srv.translate, srv.show, srv.status = translate, show, status
+    srv.translate, srv.show, srv.status, srv.submit, srv.drop = translate, show, status, submit, drop
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     log(f"image server on http://127.0.0.1:{port}")
     return srv
@@ -260,3 +309,35 @@ def _standalone(cfg, data, title, region, output, lock):
     tick = gui.QtCore.QTimer(interval=200, timeout=lambda: None)
     tick.start()
     qapp.exec()
+
+
+def run_subs(port, req):
+    """Has the live instance on port run a --subs job and relays its log; exits with its error."""
+    req = {**req, "media": os.path.abspath(req["media"]),
+           "output": req["output"] and os.path.abspath(req["output"])}
+    if not os.path.isfile(req["media"]):
+        raise SystemExit(f"no such file: {req['media']}")
+    conn = http.client.HTTPConnection("127.0.0.1", port)
+    try:
+        conn.request("POST", "/subs", json.dumps(req).encode(), {"Content-Type": "application/json"})
+        r = conn.getresponse()
+        if r.status != 200:
+            try:
+                error = json.loads(r.read()).get("error")
+            except ValueError:
+                error = r.status
+            raise SystemExit(f"the live instance refused the job: {error}")
+        log("sent to the running sublay")
+        for line in r:
+            msg = json.loads(line)
+            if "log" in msg:
+                log(msg["log"])
+            if msg.get("done"):
+                if msg["error"]:
+                    raise SystemExit(msg["error"])
+                return
+        raise SystemExit("the live instance stopped before the job was done")
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
+    finally:
+        conn.close()
