@@ -104,9 +104,10 @@ their text, and text the OCR isn't sure about (most sound effects) is left alone
 ```
 
 With a live instance running, `--image` hands the image to it and returns at once, translated
-with the profile loaded there (and refused if there is none); otherwise it starts llama-server
-itself, translates, and stops it again. If another sublay holds the GPU (`--subs`, or live
-mode loading a profile), it waits for it, and goes to live mode as soon as that answers.
+with the profile loaded there (and refused if there is none, or while another profile is
+loaded for a `--subs` job); otherwise it starts llama-server itself, translates, and stops it
+again. If another sublay holds the GPU (`--subs`, or live mode loading a profile), it waits
+for it, and goes to live mode as soon as that answers.
 Bind these to keys in your desktop if you want shortcuts; sublay has no global keybinds.
 
 In the window, click or Space toggles the original, hovering a text shows it and its

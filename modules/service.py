@@ -169,6 +169,8 @@ class Service(QtCore.QObject):
         """Why images can't be translated right now, or None. Under cv."""
         if self.state != "on":
             return "loading a profile" if self.state == "loading" else "no profile loaded"
+        if self._foreign():
+            return "busy with a subs job on another profile"
         if not self.engine.server:
             return "translation is disabled in this profile"
         return None
@@ -216,7 +218,8 @@ class Service(QtCore.QObject):
         with self.cv:
             if why := self._unavailable():
                 raise control.Unavailable(why)
-            cfg, port = self.cfg, self.engine.server.port
+            # The user's profile, not a job's: the models are the same, other settings may not be.
+            cfg, port = self._home_config(), self.engine.server.port
             self.image_users += 1
         try:
             return image.translate_image(data, cfg, port)
