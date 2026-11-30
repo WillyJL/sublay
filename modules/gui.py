@@ -208,11 +208,11 @@ def pick_region(cfg, done):
 
 
 class ResultWindow(QtWidgets.QWidget):
-    """One image: the original, dimmed and pulsing, until its translation arrives, then the
-    translation. Click or Space toggles between them, hovering text shows source and
-    translation, Q or Esc closes."""
+    """One image: the original, dimmed and pulsing with progress in a corner, until its
+    translation arrives, then the translation. Click or Space toggles between them, hovering
+    text shows source and translation, Q or Esc closes."""
 
-    def __init__(self, original, title, region=None):
+    def __init__(self, original, title, region=None, progress=None, progress_secs=0.5):
         super().__init__(None, Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setMouseTracking(True)
@@ -220,7 +220,8 @@ class ResultWindow(QtWidgets.QWidget):
         self.translated = None
         self.blocks = []
         self.show_original = False
-        self.status = ""
+        # Shown as the extension shows its messages, until the window closes.
+        self.message = ""
         self.name = title
         self.setWindowTitle(f"sublay: {title}")
         if region is None:
@@ -233,6 +234,13 @@ class ResultWindow(QtWidgets.QWidget):
         self._pulse_start = QtCore.QElapsedTimer()
         self._pulse_start.start()
         self._pulse.start()
+        self.progress, self.progress_text = progress, None
+        self._progress = QtCore.QTimer(self, interval=max(1, int(progress_secs * 1000)), timeout=self._poll)
+        if progress is not None and progress_secs > 0:
+            self._progress.start()
+
+    def _poll(self):
+        self.progress_text = self.progress.text()
 
     def _size_to_image(self):
         screen = QtGui.QGuiApplication.screenAt(QtGui.QCursor.pos()) or QtGui.QGuiApplication.primaryScreen()
@@ -246,10 +254,15 @@ class ResultWindow(QtWidgets.QWidget):
 
     def set_result(self, res):
         self._pulse.stop()
+        self._progress.stop()
+        if not any(b["translation"] for b in res.blocks):
+            # Nothing drawn in: the "translation" is the original, so there's nothing to toggle.
+            self.message = "no text found"
+            self.update()
+            return
         self.translated = QtGui.QImage.fromData(res.png)
         self.blocks = [([QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in q]) for q in b["quads"]], b)
                        for b in res.blocks]
-        self.status = "" if any(b["translation"] for b in res.blocks) else "no text found"
         first = next((b["translation"] for b in res.blocks if b["translation"]), "")
         if first:
             self.setWindowTitle(f"sublay: {first[:60]}{'…' if len(first) > 60 else ''}")
@@ -257,7 +270,8 @@ class ResultWindow(QtWidgets.QWidget):
 
     def set_error(self, msg):
         self._pulse.stop()
-        self.status = f"failed: {msg}"
+        self._progress.stop()
+        self.message = msg
         self.update()
 
     def _current(self):
@@ -280,16 +294,29 @@ class ResultWindow(QtWidgets.QWidget):
             p.setOpacity(0.525 + 0.175 * math.cos(2 * math.pi * t))
         p.drawImage(self._target(), self._current())
         p.setOpacity(1)
-        label = self.status or ("original" if self.show_original else "")
-        if label:
-            f = p.font()
-            f.setPixelSize(14)
-            p.setFont(f)
-            r = QtCore.QRectF(0, 0, self.width(), 26)
-            p.fillRect(r, QtGui.QColor(0, 0, 0, 170))
-            p.setPen(QtGui.QColor("white"))
-            p.drawText(r, Qt.AlignmentFlag.AlignCenter, label)
+        progress = self._progress.isActive() and self.progress_text
+        if text := self.message or progress or ("original image" if self.show_original else ""):
+            self._paint_note(p, f"sublay: {text}")
         p.end()
+
+    def _paint_note(self, p, text):
+        """Like the browser extension's messages: a rounded, translucent box at the image's top left,
+        wrapping at 360 px."""
+        f = p.font()
+        f.setPixelSize(13)
+        p.setFont(f)
+        t = self._target()
+        x, y = max(8, t.x() + 8), max(8, t.y() + 8)
+        width = max(40, min(340, self.width() - x - 28))
+        flags = Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap
+        r = QtGui.QFontMetrics(f).boundingRect(QtCore.QRect(0, 0, width, 10000), flags, text)
+        box = QtCore.QRectF(x, y, r.width() + 20, r.height() + 12)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QtGui.QColor(0, 0, 0, 217))
+        p.drawRoundedRect(box, 6, 6)
+        p.setPen(QtGui.QColor("white"))
+        p.drawText(box.adjusted(10, 6, -10, -6), flags, text)
 
     def _block_at(self, pos):
         t = self._target()
@@ -346,22 +373,23 @@ class ResultWindow(QtWidgets.QWidget):
 
 class Windows(QtCore.QObject):
     """Result windows, opened and updated on the GUI thread whichever thread asks."""
-    _open = QtCore.pyqtSignal(int, object, str, object)
+    _open = QtCore.pyqtSignal(int, object, str, object, object)
     _done = QtCore.pyqtSignal(int, object)
     _failed = QtCore.pyqtSignal(int, str)
 
-    def __init__(self):
+    def __init__(self, progress_secs=0.5):
         super().__init__()
+        self.progress_secs = progress_secs
         self.ids = itertools.count(1)
         self.windows = {}
         self._open.connect(self._on_open)
         self._done.connect(self._on_done)
         self._failed.connect(self._on_failed)
 
-    def _on_open(self, wid, original, title, region):
+    def _on_open(self, wid, original, title, region, progress):
         if isinstance(region, (list, tuple)):
             region = QtCore.QRect(*region)
-        w = ResultWindow(original, title, region)
+        w = ResultWindow(original, title, region, progress, self.progress_secs)
         self.windows[wid] = w
         w.destroyed.connect(lambda *_: self.windows.pop(wid, None))
         w.show()
@@ -378,14 +406,15 @@ class Windows(QtCore.QObject):
 
     def translate(self, data, title, translate, region=None):
         """Opens a window with the image right away (over region, a QRect in screen coordinates, if
-        given) and fills in translate(data)'s Result from a worker thread. data must already be a
-        readable image."""
+        given) and fills in translate(data, progress=)'s Result from a worker thread, showing
+        how far it is meanwhile. data must already be a readable image."""
         wid = next(self.ids)
-        self._open.emit(wid, image.qimage(data), title, region)
+        progress = image.Progress()
+        self._open.emit(wid, image.qimage(data), title, region, progress)
 
         def work():
             try:
-                self._done.emit(wid, translate(data))
+                self._done.emit(wid, translate(data, progress=progress))
             except BaseException as e:
                 msg = str(e) or type(e).__name__
                 log(f"image translation failed: {msg}")

@@ -232,7 +232,7 @@ class Service(QtCore.QObject):
 
     # Image requests (any thread)
 
-    def translate_image(self, data, inpaint=None):
+    def translate_image(self, data, inpaint=None, progress=None):
         with self.cv:
             if why := self._unavailable():
                 raise control.Unavailable(why)
@@ -242,7 +242,7 @@ class Service(QtCore.QObject):
                 cfg = {**cfg, "image": {**cfg["image"], "inpaint": inpaint}}
             self.image_users += 1
         try:
-            return image.translate_image(data, cfg, port)
+            return image.translate_image(data, cfg, port, progress)
         finally:
             with self.cv:
                 self.image_users -= 1
@@ -460,9 +460,10 @@ def run(base_cfg, home):
     # Result windows and the tray come and go; only Quit or a signal ends live mode.
     app.setQuitOnLastWindowClosed(False)
     svc = Service(base_cfg, home)
-    windows = gui.Windows()
+    windows = gui.Windows(base_cfg["image"]["progress_secs"])
     server = control.serve(base_cfg, svc.translate_image, lambda data, title, region, inpaint: windows.translate(
-        data, title, lambda d: svc.translate_image(d, inpaint), region), svc.status, svc.submit, svc.drop)
+        data, title, lambda d, progress: svc.translate_image(d, inpaint, progress), region), svc.status, svc.submit,
+        svc.drop)
     tray = gui.Tray(base_cfg, windows, svc)  # kept alive for the loop
     svc.start()
     log("running; Ctrl+C to quit")

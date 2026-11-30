@@ -4,9 +4,11 @@
 if (!globalThis.sublayLoaded) {
   globalThis.sublayLoaded = true;
 
-  // img -> {key, state: busy|translated|original, anim, saved, url, png, density, title}
+  // img -> {key, state: busy|translated|original, anim, note, saved, url, png, density, title}
   const entries = new WeakMap();
   const keys = new Map();
+  // Images showing their original again, whose "original image" note follows them on scroll.
+  const originals = new Set();
   let next = 0;
 
   const target = (id) => {
@@ -18,12 +20,14 @@ if (!globalThis.sublayLoaded) {
     const e = entries.get(img);
     if (!e) return;
     e.anim?.cancel();
+    e.note?.remove();
+    originals.delete(img);
     keys.delete(e.key);
     entries.delete(img);
   };
 
-  function toast(img, text) {
-    const t = document.createElement("div");
+  // A message box at the image's top left, styled through the CSSOM so page CSP can't block it.
+  function note(img, text, t = document.createElement("div")) {
     t.textContent = `sublay: ${text}`;
     const r = img?.isConnected ? img.getBoundingClientRect() : { left: 0, top: 0 };
     const style = {
@@ -34,9 +38,32 @@ if (!globalThis.sublayLoaded) {
       "border-radius": "6px", "pointer-events": "none", "white-space": "pre-wrap",
     };
     for (const [k, v] of Object.entries(style)) t.style.setProperty(k, v, "important");
-    document.documentElement.append(t);
+    if (!t.isConnected) document.documentElement.append(t);
+    return t;
+  }
+
+  function toast(img, text) {
+    const t = note(img, text);
     setTimeout(() => t.remove(), 6000);
   }
+
+  // Unlike the other messages, kept only while the image is in view.
+  function originalNote(img, t) {
+    t = note(img, "original image", t);
+    const r = img.getBoundingClientRect();
+    const seen = img.isConnected && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    t.style.setProperty("display", seen ? "block" : "none", "important");
+    return t;
+  }
+
+  const follow = () => {
+    for (const img of originals) {
+      const e = entries.get(img);
+      if (e?.note) originalNote(img, e.note);
+    }
+  };
+  addEventListener("scroll", follow, { capture: true, passive: true });
+  addEventListener("resize", follow, { passive: true });
 
   // The attributes that decide what an <img> shows; a <picture>'s sources override its own.
   function save(img) {
@@ -71,8 +98,15 @@ if (!globalThis.sublayLoaded) {
 
   function show(img, e, translated) {
     e.state = translated ? "translated" : "original";
+    e.note?.remove();
+    e.note = null;
+    originals.delete(img);
     if (translated) swap(img, e, e.url);
-    else restore(img, e.saved);
+    else {
+      restore(img, e.saved);
+      e.note = originalNote(img);
+      originals.add(img);
+    }
   }
 
   // Blob URLs from a content script, or data: URLs, can be refused by the page (its CSP);
@@ -158,6 +192,12 @@ if (!globalThis.sublayLoaded) {
 
     if (msg.type === "read") return read(img, e.src);
 
+    if (msg.type === "progress") {
+      // Moved along with the image on each update, in case the page scrolled.
+      if (e.state === "busy") e.note = note(img, msg.text, e.note);
+      return null;
+    }
+
     if (msg.type === "failed") {
       forget(img);
       toast(img, msg.error);
@@ -166,6 +206,8 @@ if (!globalThis.sublayLoaded) {
 
     if (msg.type === "done") {
       e.anim.cancel();
+      e.note?.remove();
+      e.note = null;
       const texts = msg.blocks.map((b) => b.translation).filter(Boolean);
       if (!texts.length) {
         forget(img);

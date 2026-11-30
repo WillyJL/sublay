@@ -103,24 +103,52 @@ class _Handler(BaseHTTPRequestHandler):
             self.server.show(data, query.get("title", ["image"])[0], region, inpaint)
             self._reply(202, {"ok": True})
             return
+        if query.get("progress") == ["1"]:
+            if error := self.server.status().get("unavailable"):
+                self._reply(503, {"error": error})
+                return
+            self._translate_streamed(data, inpaint)
+            return
         try:
             res = self.server.translate(data, inpaint)
-        except Unavailable as e:
-            self._reply(503, {"error": str(e)})
+        except BaseException as e:
+            self._reply(*_failure(e))
             return
-        except OSError as e:
-            log(f"image translation failed: {e}")
-            self._reply(502, {"error": f"translation failed: {e}"})
-            return
-        except SystemExit as e:
-            # A setup problem, like inpaint = "lama" without the model.
-            self._reply(500, {"error": str(e.code)})
-            return
-        except Exception as e:
-            log(f"image translation failed: {e!r}")
-            self._reply(500, {"error": str(e) or type(e).__name__})
-            return
-        self._reply(200, {"png": base64.b64encode(res.png).decode(), "w": res.w, "h": res.h, "blocks": res.blocks})
+        self._reply(200, _result(res))
+
+    def _translate_streamed(self, data, inpaint):
+        """/translate?progress=1: JSON lines of {"progress": text} every [image] progress_secs
+        while it changes, then {"result": ...} or {"error": ...}. A client that goes away doesn't
+        stop the translation."""
+        progress, out = image.Progress(), {}
+
+        def work():
+            try:
+                out["result"] = _result(self.server.translate(data, inpaint, progress))
+            except BaseException as e:
+                out["error"] = _failure(e)[1]["error"]
+
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        every = self.server.progress_secs
+        last = None
+        try:
+            while worker.is_alive():
+                worker.join(every if every > 0 else None)
+                text = progress.text()
+                if worker.is_alive() and text and text != last:
+                    self.wfile.write(json.dumps({"progress": text}).encode() + b"\n")
+                    self.wfile.flush()
+                    last = text
+            self.wfile.write(json.dumps(out).encode() + b"\n")
+            self.wfile.flush()
+        except OSError:
+            pass
 
     def _subs(self, data):
         """Queues a --subs job and streams what it logs as JSON lines, then {"done", "error"}.
@@ -172,10 +200,28 @@ class _Handler(BaseHTTPRequestHandler):
         dlog("http:", fmt % args)
 
 
+def _result(res):
+    return {"png": base64.b64encode(res.png).decode(), "w": res.w, "h": res.h, "blocks": res.blocks}
+
+
+def _failure(e):
+    """(HTTP status, body) for an exception from translating an image."""
+    if isinstance(e, Unavailable):
+        return 503, {"error": str(e)}
+    if isinstance(e, OSError):
+        log(f"image translation failed: {e}")
+        return 502, {"error": f"translation failed: {e}"}
+    if isinstance(e, SystemExit):
+        # A setup problem, like inpaint = "lama" without the model.
+        return 500, {"error": str(e.code)}
+    log(f"image translation failed: {e!r}")
+    return 500, {"error": str(e) or type(e).__name__}
+
+
 def serve(cfg, translate, show, status, submit=None, drop=None):
-    """Starts the server on [live] port in a daemon thread. translate(data, inpaint) ->
-    image.Result, raising Unavailable when it can't right now (inpaint: an [image] inpaint value
-    for this image, or None); show(data, title, region, inpaint) opens a result window, over
+    """Starts the server on [live] port in a daemon thread. translate(data, inpaint, progress=None)
+    -> image.Result, raising Unavailable when it can't right now (inpaint: an [image] inpaint value
+    for this image, or None; progress: an image.Progress to keep up to date); show(data, title, region, inpaint) opens a result window, over
     region ([x, y, w, h] in screen coordinates) if given; status() -> a dict for /health,
     whose "unavailable" (why images can't be translated now, if they can't) /show checks first;
     submit(req) queues a --subs job (see service.Job), drop(job) unqueues or stops it. Returns the
@@ -188,6 +234,7 @@ def serve(cfg, translate, show, status, submit=None, drop=None):
         return None
     srv.daemon_threads = True
     srv.translate, srv.show, srv.status, srv.submit, srv.drop = translate, show, status, submit, drop
+    srv.progress_secs = cfg["image"]["progress_secs"]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     log(f"serving on http://127.0.0.1:{port}")
     return srv
@@ -290,12 +337,12 @@ def _standalone(cfg, data, title, region, output, lock):
         raise SystemExit("translation is disabled")
     tm = cfg["translate"]["models"][cfg["translate"]["model"]]
 
-    def translate(data):
+    def translate(data, progress=None):
         try:
             log(f"translator {cfg['translate']['model']}")
             server = core.LlamaServer(cfg, tm)
             try:
-                return image.translate_image(data, cfg, server.port)
+                return image.translate_image(data, cfg, server.port, progress)
             finally:
                 server.stop()
         except SystemExit as e:
@@ -314,7 +361,7 @@ def _standalone(cfg, data, title, region, output, lock):
 
     from . import gui
     qapp = gui.app()
-    windows = gui.Windows()
+    windows = gui.Windows(cfg["image"]["progress_secs"])
     windows.translate(data, title, translate, region)
     signal.signal(signal.SIGINT, lambda *a: qapp.quit())
     signal.signal(signal.SIGTERM, lambda *a: qapp.quit())

@@ -947,10 +947,12 @@ class Translator(threading.Thread):
         return None if out is None else self._clean(out)
 
 
-def chat(port, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=None, slot=-1, timeout=30):
+def chat(port, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=None, slot=-1, timeout=30,
+         on_text=None):
     """One streamed completion from llama-server for translator model config m: chat messages,
     or a raw prompt for completion-style models. Adds m's sampling (and for chat, request)
-    extras. Returns the raw text, or None if abort() turned true while streaming."""
+    extras. Returns the raw text, or None if abort() turned true while streaming. on_text(text so
+    far) is called as it comes in."""
     sampling = dict(m.get("sampling", {}))
     if prompt is not None:
         path = "/completion"
@@ -976,6 +978,8 @@ def chat(port, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=Non
             if not line.startswith(b"data: ") or line == b"data: [DONE]":
                 continue
             out += pick(json.loads(line[6:]))
+            if on_text:
+                on_text(out)
         return out
     finally:
         conn.close()

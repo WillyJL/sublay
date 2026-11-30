@@ -101,6 +101,41 @@ def _bounds(quads):
     return [int(x0), int(y0), int(math.ceil(x1 - x0)), int(math.ceil(y1 - y0))]
 
 
+class Progress:
+    """How far an image translation is, for showing while it runs: the stage, and how much of the
+    whole translation is done. Set by the translating thread, read by any other."""
+
+    # Each stage's rough share of the time a translation takes, in percent, in order.
+    STAGES = {"identifying boxes": 30, "translating boxes": 40, "inpainting": 30}
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stage, self.done, self.total = None, 0, 1
+
+    def start(self, stage, total=1):
+        with self.lock:
+            self.stage, self.done, self.total = stage, 0, max(total, 1)
+
+    def step(self, n=1):
+        with self.lock:
+            self.done = min(self.done + n, self.total)
+
+    def set(self, done):
+        with self.lock:
+            self.done = min(max(done, self.done), self.total)
+
+    def text(self):
+        with self.lock:
+            if not self.stage:
+                return None
+            before, share = 0, 100
+            for stage, share in self.STAGES.items():
+                if stage == self.stage:
+                    break
+                before += share
+            return f"{before + share * self.done // self.total}% ({self.stage})"
+
+
 @dataclass
 class Result:
     png: bytes
@@ -163,8 +198,11 @@ def _model_path(cfg, key):
     return str(path)
 
 
-def ocr(cfg, bgr):
-    """Detected text boxes, with recognition scores; nothing filtered yet."""
+def ocr(cfg, bgr, progress=None):
+    """Detected text boxes, with recognition scores; nothing filtered yet. Progress: detection is
+    the first third, recognition the rest."""
+    progress = progress or Progress()
+    progress.start("identifying boxes", 3)
     from rapidocr.ch_ppocr_rec import TextRecInput
     from rapidocr.utils.process_img import get_rotate_crop_image
     im = cfg["image"]
@@ -176,9 +214,21 @@ def ocr(cfg, bgr):
             return []
         quads = [np.asarray(q, dtype=np.float32) for q in det.boxes]
         crops = [get_rotate_crop_image(bgr, q) for q in quads]
-        rec = eng._load_rec_model()(TextRecInput(img=crops))
+        progress.start("identifying boxes", 3 * len(crops))
+        progress.set(len(crops))
+        # The recognizer's own batching (by aspect ratio, rec_batch_num at a time), one batch per
+        # call so there's progress between them; the results are the same as in one call.
+        rec = eng._load_rec_model()
+        order = np.argsort(np.array([c.shape[1] / float(c.shape[0]) for c in crops]))
+        txts, scores = [""] * len(crops), [0.0] * len(crops)
+        for i in range(0, len(crops), rec.rec_batch_num):
+            idx = order[i:i + rec.rec_batch_num]
+            out = rec(TextRecInput(img=[crops[j] for j in idx]))
+            for j, t, s in zip(idx, out.txts, out.scores):
+                txts[j], scores[j] = t, s
+            progress.step(2 * len(idx))
     boxes = []
-    for q, t, s in zip(quads, rec.txts, rec.scores):
+    for q, t, s in zip(quads, txts, scores):
         if t.strip():
             b = _measure(q, t.strip())
             b.score = float(s)
@@ -335,6 +385,7 @@ class ImageTranslator:
     """Translates the blocks of one image at a time on llama-server's image slot."""
 
     NUMBERED = re.compile(r"^\s*(\d+)\s*[.)．、:：]\s*(.*)$")
+    NUMBERED_START = re.compile(r"^\s*(\d+)\s*[.)．、:：]", re.M)
     EMPHASIS = re.compile(r"(\*{1,2})([^*\n]+?)\1")
     NOTE = re.compile(r"\s*[(（\[](?:(?:TL|translator'?s?|translation)\s*)?notes?\b.*$", re.I)
 
@@ -366,7 +417,9 @@ class ImageTranslator:
             n = 1
         return n - 1 if n > 1 else -1
 
-    def translate(self, texts):
+    def translate(self, texts, progress=None):
+        self.progress = progress or Progress()
+        self.progress.start("translating boxes", len(texts))
         with _translate_lock:
             if self.slot is None:
                 self.slot = self.tr.slot = self._pick_slot()
@@ -380,6 +433,7 @@ class ImageTranslator:
                     got = self._one_by_one(chunk, history)
                 history = list(zip(chunk, got))
                 out += got
+                self.progress.set(len(out))
             return out
 
     @staticmethod
@@ -405,8 +459,15 @@ class ImageTranslator:
                      {"role": "assistant", "content": self._listed([t for _, t in history])}]
         msgs.append({"role": "user", "content": self.fmt.format(text=self._listed(texts))})
         chars = sum(len(t) for t in texts)
+        base = self.progress.done
+
+        def seen(text):
+            # Item k begun means the ones before it are done.
+            if nums := [int(m[1]) for m in self.NUMBERED_START.finditer(text)]:
+                self.progress.set(base + min(max(nums) - 1, len(texts)))
+
         raw = core.chat(self.port, self.m, msgs, max_tokens=64 + 4 * chars + 8 * len(texts),
-                        slot=self.slot, timeout=120)
+                        slot=self.slot, timeout=120, on_text=seen)
         dlog("image translation:\n" + raw)
         got, last = {}, None
         for line in raw.strip().splitlines():
@@ -445,6 +506,7 @@ class ImageTranslator:
                     t = m[2].strip()
             out.append(t)
             history.append((None, text, t))
+            self.progress.step()
         return out
 
 
@@ -465,9 +527,16 @@ def _grow(b, pad):
     return np.array(out, np.float32)
 
 
-def erase(cfg, rgba, blocks):
+# For progress: the share of inpainting spent looking at each box (finding its glyphs), and the
+# rough relative cost of inpainting one LaMa tile and one OpenCV region after that.
+LOOK_SHARE, LAMA_TILE_COST, TELEA_COST = 40, 10, 1
+
+
+def erase(cfg, rgba, blocks, progress=None):
     """Paints out the blocks' text (and furigana) in place: flat surroundings are filled with their
     median colour, the rest inpainted. Sets each block's bg and ink colours."""
+    progress = progress or Progress()
+    progress.start("inpainting", 100)
     max_std = cfg["image"]["fill_max_std"]
     lama = _lama(cfg)
     always_lama = lama is not None and cfg["image"]["inpaint"] == "lama"
@@ -479,7 +548,8 @@ def erase(cfg, rgba, blocks):
     areas = [(bl, b, _grow(b, 2 + 0.12 * b.short), b in bl.ruby) for bl in blocks for b in (*bl.boxes, *bl.ruby)]
     all_text = _mask(rgba.shape, [q for _, _, q, _ in areas])
     colours = collections.defaultdict(lambda: ([], []))
-    for bl, b, q, ruby in areas:
+    for i, (bl, b, q, ruby) in enumerate(areas):
+        progress.set(LOOK_SHARE * i // len(areas))
         r = max(3, int(0.2 * b.short))
         x0, y0 = np.maximum(np.floor(q.min(0)).astype(int) - r - 1, 0)
         x1, y1 = np.minimum(np.ceil(q.max(0)).astype(int) + r + 2, (W, H))
@@ -522,11 +592,21 @@ def erase(cfg, rgba, blocks):
             lum = 0.299 * bl.bg[0] + 0.587 * bl.bg[1] + 0.114 * bl.bg[2]
             ink = np.zeros(3) if lum > 128 else np.full(3, 255)
         bl.ink = tuple(int(v) for v in ink)
-    if big.any():
-        _inpaint_lama(lama, rgba, big)
+    jobs = _lama_jobs(big) if big.any() else []
     n, _, stats, _ = cv2.connectedComponentsWithStats(small)
+    cost, spent = LAMA_TILE_COST * len(jobs) + TELEA_COST * (n - 1), 0
+
+    def step(c):
+        nonlocal spent
+        spent += c
+        progress.set(LOOK_SHARE + (100 - LOOK_SHARE) * spent // cost)
+
+    progress.set(LOOK_SHARE)
+    if jobs:
+        _inpaint_lama(lama, rgba, big, jobs, lambda: step(LAMA_TILE_COST))
     for x, y, w, h, _ in stats[1:n]:
         _inpaint(rgba, small, x, y, w, h)
+        step(TELEA_COST)
 
 
 def _texture(rgb, ring):
@@ -630,13 +710,13 @@ def _tiles(x, y, w, h, W, H):
     return out
 
 
-def _inpaint_lama(session, rgba, hard):
-    """Inpaints the masked areas with LaMa. Areas near each other share their crops, so one area's
-    hole is never another's context."""
+def _lama_jobs(hard):
+    """(crop, core) rectangles to inpaint hard's masked areas with LaMa in. Areas near each other
+    share their crops, so one area's hole is never another's context."""
     H, W = hard.shape
     n, _, stats, _ = cv2.connectedComponentsWithStats(hard)
     if n <= 1:
-        return
+        return []
     short = int(np.median([min(w, h) for _, _, w, h, _ in stats[1:n]]))
     # Lines of one block, and blocks closer than a line, go to LaMa together.
     near = max(16, short)
@@ -647,11 +727,17 @@ def _inpaint_lama(session, rgba, hard):
         if len(xs):
             x, y = int(xs.min()), int(ys.min())
             jobs += _tiles(x, y, int(xs.max()) - x + 1, int(ys.max()) - y + 1, W, H)
+    return jobs
+
+
+def _inpaint_lama(session, rgba, hard, jobs, step):
+    """Inpaints the masked areas with LaMa, tile by tile (see _lama_jobs); step() after each."""
     src = rgba[:, :, :3].copy()
     for (x0, y0, cw, ch), (kx, ky, kw, kh) in jobs:
         crop = src[y0:y0 + ch, x0:x0 + cw]
         mask = hard[y0:y0 + ch, x0:x0 + cw]
         if not mask.any():
+            step()
             continue
         img = cv2.resize(crop, (LAMA_SIZE, LAMA_SIZE), interpolation=cv2.INTER_AREA if cw > LAMA_SIZE else cv2.INTER_CUBIC)
         msk = cv2.resize(mask, (LAMA_SIZE, LAMA_SIZE), interpolation=cv2.INTER_NEAREST)
@@ -666,6 +752,7 @@ def _inpaint_lama(session, rgba, hard):
         cx1, cy1 = min(kx + kw - x0, cw), min(ky + kh - y0, ch)
         core_mask = mask[cy0:cy1, cx0:cx1] > 0
         rgba[y0 + cy0:y0 + cy1, x0 + cx0:x0 + cx1, :3][core_mask] = out[cy0:cy1, cx0:cx1][core_mask]
+        step()
     dlog(f"LaMa: {len(jobs)} tiles")
 
 
@@ -866,15 +953,17 @@ def qimage(data):
     return QtGui.QImage(rgba.data, w, h, 4 * w, QtGui.QImage.Format.Format_RGBA8888).copy()
 
 
-def translate_image(data, cfg, port):
-    """Image bytes -> Result with the translated image as PNG. Needs a QGuiApplication."""
+def translate_image(data, cfg, port, progress=None):
+    """Image bytes -> Result with the translated image as PNG. Needs a QGuiApplication. progress:
+    a Progress to keep up to date."""
+    progress = progress or Progress()
     t0 = time.time()
     rgba = load(data)
     h, w = rgba.shape[:2]
     # Transparent areas read as white, as most viewers show them.
     a = rgba[:, :, 3:4].astype(np.float32) / 255
     rgb = (rgba[:, :, :3] * a + 255 * (1 - a)).astype(np.uint8)
-    boxes = ocr(cfg, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+    boxes = ocr(cfg, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), progress)
     t_ocr = time.time() - t0
     im = cfg["image"]
     skip = set(cfg["translate"]["skip_languages"])
@@ -895,12 +984,12 @@ def translate_image(data, cfg, port):
         dlog(f"block {'V' if bl.vertical else 'H'} {bl.angle:+.0f}° {bl.bounds()} {bl.source!r}")
     if blocks:
         tr = ImageTranslator(cfg, port)
-        for bl, out in zip(blocks, tr.translate([bl.source for bl in blocks])):
+        for bl, out in zip(blocks, tr.translate([bl.source for bl in blocks], progress)):
             bl.translation = out
             log(f"  {bl.source} -> {out}")
     t_tr = time.time() - t0 - t_ocr
     todo = [bl for bl in blocks if bl.translation]
-    erase(cfg, rgba, todo)
+    erase(cfg, rgba, todo, progress)
     qimg = QtGui.QImage(rgba.data, w, h, 4 * w, QtGui.QImage.Format.Format_RGBA8888).copy()
     draw(cfg, qimg, todo, [bl.bounds() for bl in blocks] + [_bounds([b.quad]) for b in left])
     buf = QtCore.QBuffer()

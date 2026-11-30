@@ -45,7 +45,8 @@ browser.menus.onClicked.addListener(async (info, tab) => {
     if (!start) return;
     try {
       const data = (await fetchImage(start.src)) || (await send({ type: "read", key: start.key }));
-      await send({ type: "done", key: start.key, ...(await translate(data)) });
+      const progress = (text) => send({ type: "progress", key: start.key, text }).catch(() => {});
+      await send({ type: "done", key: start.key, ...(await translate(data, progress)) });
     } catch (e) {
       await send({ type: "failed", key: start.key, error: e.message });
     }
@@ -65,20 +66,40 @@ async function fetchImage(src) {
   }
 }
 
-async function translate(data) {
+// The translation, while onProgress(text) gets how far it is ("52% (translating boxes)").
+async function translate(data, onProgress) {
   const { port = DEFAULT_PORT } = await browser.storage.local.get("port");
   let r;
   try {
-    r = await fetch(`http://127.0.0.1:${port}/translate`, {
+    r = await fetch(`http://127.0.0.1:${port}/translate?progress=1`, {
       method: "POST", body: data, headers: { "Content-Type": "application/octet-stream" },
     });
   } catch {
     throw new Error(`sublay isn't running in live mode on port ${port}`);
   }
-  let body = {};
-  try {
-    body = await r.json();
-  } catch {}
-  if (!r.ok) throw new Error(body.error || `sublay answered ${r.status}`);
-  return body;
+  if (!r.ok || !r.headers.get("Content-Type")?.includes("ndjson")) {
+    // Errors, and a sublay from before progress, answer with one JSON object.
+    let body = {};
+    try {
+      body = await r.json();
+    } catch {}
+    if (!r.ok) throw new Error(body.error || `sublay answered ${r.status}`);
+    return body;
+  }
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const msg = JSON.parse(buf.slice(0, nl));
+      buf = buf.slice(nl + 1);
+      if (msg.progress) onProgress(msg.progress);
+      else if (msg.error) throw new Error(msg.error);
+      else if (msg.result) return msg.result;
+    }
+  }
+  throw new Error("sublay stopped before the translation was done");
 }

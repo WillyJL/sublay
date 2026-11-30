@@ -111,10 +111,12 @@ again. If another sublay holds the GPU (`--subs`, or live mode loading a profile
 for it, and goes to live mode as soon as that answers.
 Bind these to keys in your desktop if you want shortcuts; sublay has no global keybinds.
 
-In the window, click or Space toggles the original, hovering a text shows it and its
-translation, the right-click menu copies the image or text or saves it, and Esc or Q closes.
-Region mode takes a screenshot with spectacle, grim or gnome-screenshot (`[image] capture`
-for something else) and places the window right over the selected area.
+While an image translates, the window (and the browser extension) shows how far it is:
+identifying boxes, translating boxes, then inpainting, and the percentage of the whole done,
+updated every `[image] progress_secs`. In the window, click or Space toggles the original, hovering a text
+shows it and its translation, the right-click menu copies the image or text or saves it, and
+Esc or Q closes. Region mode takes a screenshot with spectacle, grim or gnome-screenshot
+(`[image] capture` for something else) and places the window right over the selected area.
 
 In live mode, the tray menu translates the clipboard image or a region too. Images translate
 on a second llama-server slot, so subtitles keep going meanwhile, a little slower.
