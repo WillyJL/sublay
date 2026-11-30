@@ -71,7 +71,7 @@ async function translate(data, onProgress) {
   const { port = DEFAULT_PORT } = await browser.storage.local.get("port");
   let r;
   try {
-    r = await fetch(`http://127.0.0.1:${port}/translate?progress=1`, {
+    r = await fetch(`http://127.0.0.1:${port}/image/translate?progress=1`, {
       method: "POST", body: data, headers: { "Content-Type": "application/octet-stream" },
     });
   } catch {

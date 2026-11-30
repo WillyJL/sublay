@@ -7,7 +7,7 @@ const status = document.getElementById("status");
 async function check(port) {
   status.textContent = "checking…";
   try {
-    const r = await fetch(`http://127.0.0.1:${port}/health`);
+    const r = await fetch(`http://127.0.0.1:${port}/status`);
     const body = await r.json();
     status.textContent = body.translate
       ? `sublay is running${body.active !== undefined ? ` (${body.active || "Default"})` : ""}`

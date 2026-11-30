@@ -1,5 +1,15 @@
 """The live instance's local HTTP server, and --image and --subs, which use it when a live
-instance is running and work on their own otherwise."""
+instance is running and work on their own otherwise.
+
+GET  /status            what's loaded and running (Service.status()), JSON
+POST /image/translate   image bytes -> {png, w, h, blocks}; ?inpaint= auto|fill|lama;
+                        ?progress=1 streams JSON lines: {progress}…, then {result} or {error}
+POST /image/show        image bytes -> opens a result window, over ?x=&y=&w=&h= if given;
+                        ?title=, ?inpaint=
+POST /subs/run          a --subs job as JSON -> its log as JSON lines: {log}…, then {done, error}
+
+Errors are JSON {error} with a 4xx/5xx status. Only the CLI (no Origin) and the browser extension
+(moz-extension:// Origin, /status and /image/* only) are let in."""
 import base64
 import http.client
 import json
@@ -57,7 +67,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._allowed():
             return
-        if urllib.parse.urlsplit(self.path).path == "/health":
+        if urllib.parse.urlsplit(self.path).path == "/status":
             self._reply(200, {"ok": True, **self.server.status()})
         else:
             self._reply(404, {"error": "not found"})
@@ -66,7 +76,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._allowed():
             return
         url = urllib.parse.urlsplit(self.path)
-        if url.path not in ("/translate", "/show", "/subs"):
+        if url.path not in ("/image/translate", "/image/show", "/subs/run"):
             self._reply(404, {"error": "not found"})
             return
         try:
@@ -75,10 +85,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply(411, {"error": "Content-Length required"})
             return
         if n > MAX_BODY:
-            self._reply(413, {"error": "image too large"})
+            self._reply(413, {"error": "request too large"})
             return
         data = self.rfile.read(n)
-        if url.path == "/subs":
+        if url.path == "/subs/run":
             self._subs(data)
             return
         try:
@@ -91,7 +101,7 @@ class _Handler(BaseHTTPRequestHandler):
         if inpaint not in (None, *INPAINT):
             self._reply(400, {"error": f"inpaint must be one of {', '.join(INPAINT)}"})
             return
-        if url.path == "/show":
+        if url.path == "/image/show":
             try:
                 region = [int(query[k][0]) for k in "xywh"] if "x" in query else None
             except (KeyError, ValueError):
@@ -117,7 +127,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._reply(200, _result(res))
 
     def _translate_streamed(self, data, inpaint):
-        """/translate?progress=1: JSON lines of {"progress": text} every [image] progress_secs
+        """/image/translate?progress=1: JSON lines of {"progress": text} every [image] progress_secs
         while it changes, then {"result": ...} or {"error": ...}. A client that goes away doesn't
         stop the translation."""
         progress, out = image.Progress(), {}
@@ -222,8 +232,8 @@ def serve(cfg, translate, show, status, submit=None, drop=None):
     """Starts the server on [live] port in a daemon thread. translate(data, inpaint, progress=None)
     -> image.Result, raising Unavailable when it can't right now (inpaint: an [image] inpaint value
     for this image, or None; progress: an image.Progress to keep up to date); show(data, title, region, inpaint) opens a result window, over
-    region ([x, y, w, h] in screen coordinates) if given; status() -> a dict for /health,
-    whose "unavailable" (why images can't be translated now, if they can't) /show checks first;
+    region ([x, y, w, h] in screen coordinates) if given; status() -> a dict for /status,
+    whose "unavailable" (why images can't be translated now, if they can't) /image/show checks first;
     submit(req) queues a --subs job (see service.Job), drop(job) unqueues or stops it. Returns the
     server, or None if the port is taken."""
     port = cfg["live"]["port"]
@@ -257,7 +267,7 @@ def _request(port, method, path, body=None, timeout=5):
 def live(port):
     """Whether a live instance's server answers on port."""
     try:
-        status, body = _request(port, "GET", "/health", timeout=0.5)
+        status, body = _request(port, "GET", "/status", timeout=0.5)
         return status == 200 and body.get("ok") is True
     except OSError:
         return False
@@ -312,12 +322,12 @@ def _client(port, data, title, region, output, inpaint):
         query = {"title": title, **extra}
         if region is not None:
             query.update(x=region.x(), y=region.y(), w=region.width(), h=region.height())
-        status, body = _request(port, "POST", "/show?" + urllib.parse.urlencode(query), data)
+        status, body = _request(port, "POST", "/image/show?" + urllib.parse.urlencode(query), data)
         if status != 202:
             raise SystemExit(f"the live instance refused the image: {body.get('error', status)}")
         log("sent to the running sublay")
         return
-    status, body = _request(port, "POST", "/translate?" + urllib.parse.urlencode(extra), data, timeout=600)
+    status, body = _request(port, "POST", "/image/translate?" + urllib.parse.urlencode(extra), data, timeout=600)
     if status != 200:
         raise SystemExit(f"translation failed: {body.get('error', status)}")
     _write(output, base64.b64decode(body["png"]))
@@ -379,7 +389,7 @@ def run_subs(port, req):
         raise SystemExit(f"no such file: {req['media']}")
     conn = http.client.HTTPConnection("127.0.0.1", port)
     try:
-        conn.request("POST", "/subs", json.dumps(req).encode(), {"Content-Type": "application/json"})
+        conn.request("POST", "/subs/run", json.dumps(req).encode(), {"Content-Type": "application/json"})
         r = conn.getresponse()
         if r.status != 200:
             try:
