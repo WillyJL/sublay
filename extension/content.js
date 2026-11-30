@@ -145,7 +145,7 @@ if (!globalThis.sublayLoaded) {
       }
       const key = String(++next);
       const src = img.currentSrc || img.src;
-      const anim = img.animate([{ opacity: 1 }, { opacity: 0.4 }],
+      const anim = img.animate([{ opacity: 0.5 }, { opacity: 0.25 }],
         { duration: 700, direction: "alternate", iterations: Infinity, easing: "ease-in-out" });
       entries.set(img, { key, src, state: "busy", anim });
       keys.set(key, img);

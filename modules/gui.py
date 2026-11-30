@@ -1,6 +1,7 @@
 """Image translation UI: result windows, the tray icon, clipboard images. Qt objects here live on
 the GUI thread; other threads go through Windows' signals."""
 import itertools
+import math
 import os
 import shutil
 import subprocess
@@ -207,8 +208,9 @@ def pick_region(cfg, done):
 
 
 class ResultWindow(QtWidgets.QWidget):
-    """One image: the original until its translation arrives, then the translation. Click or Space
-    toggles between them, hovering text shows source and translation, Q or Esc closes."""
+    """One image: the original, dimmed and pulsing, until its translation arrives, then the
+    translation. Click or Space toggles between them, hovering text shows source and
+    translation, Q or Esc closes."""
 
     def __init__(self, original, title, region=None):
         super().__init__(None, Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
@@ -218,7 +220,7 @@ class ResultWindow(QtWidgets.QWidget):
         self.translated = None
         self.blocks = []
         self.show_original = False
-        self.status = "translating…"
+        self.status = ""
         self.name = title
         self.setWindowTitle(f"sublay: {title}")
         if region is None:
@@ -226,6 +228,11 @@ class ResultWindow(QtWidgets.QWidget):
         else:
             # Over the selected area: the client area exactly where the text was on screen.
             self.setGeometry(region)
+        # Dimmed and pulsing while translating, as in the browser extension (dimmer there).
+        self._pulse = QtCore.QTimer(self, interval=30, timeout=self.update)
+        self._pulse_start = QtCore.QElapsedTimer()
+        self._pulse_start.start()
+        self._pulse.start()
 
     def _size_to_image(self):
         screen = QtGui.QGuiApplication.screenAt(QtGui.QCursor.pos()) or QtGui.QGuiApplication.primaryScreen()
@@ -238,6 +245,7 @@ class ResultWindow(QtWidgets.QWidget):
         self.move(avail.x() + (avail.width() - self.width()) // 2, avail.y() + (avail.height() - self.height()) // 2)
 
     def set_result(self, res):
+        self._pulse.stop()
         self.translated = QtGui.QImage.fromData(res.png)
         self.blocks = [([QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in q]) for q in b["quads"]], b)
                        for b in res.blocks]
@@ -248,6 +256,7 @@ class ResultWindow(QtWidgets.QWidget):
         self.update()
 
     def set_error(self, msg):
+        self._pulse.stop()
         self.status = f"failed: {msg}"
         self.update()
 
@@ -265,7 +274,12 @@ class ResultWindow(QtWidgets.QWidget):
         p = QtGui.QPainter(self)
         p.fillRect(self.rect(), QtGui.QColor(32, 32, 32))
         p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+        if self._pulse.isActive():
+            # 0.7 → 0.35 → 0.7 every 1.4 s, the extension's 700 ms ease-in-out alternation.
+            t = self._pulse_start.elapsed() / 1400
+            p.setOpacity(0.525 + 0.175 * math.cos(2 * math.pi * t))
         p.drawImage(self._target(), self._current())
+        p.setOpacity(1)
         label = self.status or ("original" if self.show_original else "")
         if label:
             f = p.font()
