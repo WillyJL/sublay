@@ -237,7 +237,8 @@ min_height = 540
 
 [image]
 # Text in images (--image): CPU OCR, then the translator above, drawn back into the image.
-# Live mode serves image translation on 127.0.0.1:port (for --image and the browser extension).
+# Live mode serves images (from --image and the browser extension) and --subs jobs on
+# 127.0.0.1:port.
 port = 8738
 # OCR models, keys into [image.models]; profiles pick a recognizer for their script.
 ocr_det = "ppocrv6_det"

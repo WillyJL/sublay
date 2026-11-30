@@ -174,12 +174,12 @@ def serve(cfg, translate, show, status, submit=None, drop=None):
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     except OSError as e:
-        log(f"image server not started: 127.0.0.1:{port}: {e.strerror}")
+        log(f"can't serve on 127.0.0.1:{port}: {e.strerror}")
         return None
     srv.daemon_threads = True
     srv.translate, srv.show, srv.status, srv.submit, srv.drop = translate, show, status, submit, drop
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    log(f"image server on http://127.0.0.1:{port}")
+    log(f"serving on http://127.0.0.1:{port}")
     return srv
 
 
@@ -198,7 +198,7 @@ def _request(port, method, path, body=None, timeout=5):
 
 
 def live(port):
-    """Whether a live instance's image server answers on port."""
+    """Whether a live instance's server answers on port."""
     try:
         status, body = _request(port, "GET", "/health", timeout=0.5)
         return status == 200 and body.get("ok") is True

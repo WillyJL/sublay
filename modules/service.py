@@ -1,4 +1,4 @@
-"""Live mode as a long-running service: a tray and the image server that are always up, a
+"""Live mode as a long-running service: a tray and the local server that are always up, a
 profile that is loaded, switched and unloaded while it runs, and a queue of --subs jobs from the
 command line that run on its models, switching profile as needed and back after."""
 import itertools
