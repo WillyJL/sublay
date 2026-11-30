@@ -211,10 +211,10 @@ def run(cfg):
             data, title, translate, region))
         tray = gui.Tray(cfg, windows, translate, overlay)  # kept alive for the loop
         pipeline.start()
-        log("listening; Ctrl+C to quit")
+        log("running; Ctrl+C to quit")
         if cfg["overlay"]["ready_secs"]:
-            via = f" → {cfg['translate']['model']}" if cfg["translate"]["enabled"] else ""
-            overlay.status(f"sublay listening ({cfg['stt']['model']}{via})", cfg["overlay"]["ready_secs"])
+            via = f" + {cfg['translate']['model']}" if cfg["translate"]["enabled"] else ""
+            overlay.status(f"sublay running ({cfg['stt']['model']}{via})", cfg["overlay"]["ready_secs"])
 
         signal.signal(signal.SIGINT, lambda *a: app.quit())
         signal.signal(signal.SIGTERM, lambda *a: app.quit())
