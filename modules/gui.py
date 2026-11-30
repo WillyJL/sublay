@@ -436,7 +436,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
         super().__init__(_icon("off"))
         self.cfg, self.windows, self.svc = cfg, windows, svc
         # The pulse while loading: frames precomputed, swapped in by a timer.
-        self.pulse_frames = [_icon("off", 0.55 + 0.45 * math.cos(2 * math.pi * i / 12)) for i in range(12)]
+        self.pulse_frames = [_icon("off", 0.75 + 0.25 * math.cos(2 * math.pi * i / 12)) for i in range(12)]
         self.pulse_i = 0
         self.pulse = QtCore.QTimer(self, interval=120, timeout=self._pulse)
         m = QtWidgets.QMenu()
