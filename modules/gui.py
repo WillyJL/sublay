@@ -399,14 +399,14 @@ class Windows(QtCore.QObject):
 
 
 def _icon(look="on", alpha=1.0):
-    """on: yellow; paused: dimmed yellow with a pause mark; off: grey (alpha fades it, for the
-    pulse while loading)."""
+    """on: yellow; paused: dimmed yellow with a pause mark; job: blue, another profile's models
+    loaded for a --subs job; off: grey (alpha fades it, for the pulse while loading)."""
     pm = QtGui.QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QtGui.QPainter(pm)
     p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
     p.setOpacity(alpha)
-    p.setBrush(QtGui.QColor({"on": "#ffe9a8", "paused": "#b3a476", "off": "#9a9a9a"}[look]))
+    p.setBrush(QtGui.QColor({"on": "#ffe9a8", "paused": "#b3a476", "job": "#9cc3ec", "off": "#9a9a9a"}[look]))
     p.setPen(Qt.PenStyle.NoPen)
     p.drawRoundedRect(4, 4, 56, 56, 12, 12)
     f = p.font()
@@ -486,7 +486,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
                 self.setIcon(_icon("off"))
                 tip = "sublay: no profile loaded"
             else:
-                self.setIcon(_icon("paused" if st["paused"] or not st["listening"] else "on"))
+                self.setIcon(_icon("job" if st["foreign"] else "paused" if st["paused"] or not st["listening"]
+                                   else "on"))
                 tip = f"sublay: {profile_name(st['active'])}{' (paused)' if st['paused'] else ''}"
                 if st["job"] is not None:
                     tip = f"sublay: {profile_name(st['active'])}, subs job"

@@ -84,6 +84,7 @@ class Service(QtCore.QObject):
         self.batch = set()
         self.grace = base_cfg["live"]["grace_secs"]
         self.image_users = 0
+        self.home_cache = (None, None)
         self.error = None
         self.overlay = None
         self.bridge = Bridge()
@@ -130,6 +131,7 @@ class Service(QtCore.QObject):
         with self.cv:
             return {"state": self.state, "loading": self.loading, "home": self.home.profile,
                     "paused": self.home.paused, "active": self.cfg["_profile"] if self.cfg else None,
+                    "foreign": self._foreign(),
                     "translate": not self._unavailable(), "unavailable": self._unavailable(),
                     "error": self.error, "listening": self.live is not None and self.job is None,
                     "job": self.job.profile if self.job else None, "queued": len(self.jobs)}
@@ -170,6 +172,26 @@ class Service(QtCore.QObject):
         if not self.engine.server:
             return "translation is disabled in this profile"
         return None
+
+    def _home_config(self):
+        """The config of what the user chose (None for nothing), cached. Under cv."""
+        ident = self.home.ident()
+        if self.home_cache[0] != ident:
+            cfg = None
+            if self.home.profile is not None:
+                try:
+                    cfg = self._home_cfg(self.home)
+                except SystemExit:
+                    pass
+            self.home_cache = (ident, cfg)
+        return self.home_cache[1]
+
+    def _foreign(self):
+        """Whether the loaded models are a job's rather than those of what the user chose. Under cv."""
+        if self.state != "on":
+            return False
+        home = self._home_config()
+        return home is None or core.engine_key(home) != self.engine.key
 
     def quit(self):
         with self.cv:
@@ -260,13 +282,7 @@ class Service(QtCore.QObject):
                 with self.cv:
                     self.job = None
                     idle = not self.jobs
-                    home_key = None
-                    if self.home.profile is not None:
-                        try:
-                            home_key = core.engine_key(self._home_cfg(self.home))
-                        except SystemExit:
-                            pass
-                    if idle and self.grace > 0 and (self.engine and self.engine.key) != home_key:
+                    if idle and self.grace > 0 and self._foreign():
                         grace_until = time.monotonic() + self.grace
                         grace_home = self.home.ident() + (self.home.paused,)
                 self.changed.emit()

@@ -47,8 +47,9 @@ and the local server for images, the browser extension and `--subs`. Pick what t
 the tray's *Profile* menu: *Default* (`config.toml` alone), one of `profiles/`, or *Disable*
 to unload again. `-p` or any model option on the command line loads that setup at startup.
 
-The icon is grey with nothing loaded, pulses while loading, is yellow while listening and
-dimmed with a pause mark while paused. Left-clicking it pauses or resumes listening, or, with
+The icon is grey with nothing loaded, pulses while loading, is yellow while listening,
+dimmed with a pause mark while paused, and blue while another profile is loaded for a
+`--subs` job. Left-clicking it pauses or resumes listening, or, with
 nothing loaded, loads the profile last picked (remembered in
 `~/.config/sublay/state.toml`). The menu also has *Translate clipboard image*, *Translate
 region…*, *Pause listening* (stops capturing audio altogether) and *Reset listening* (starts
