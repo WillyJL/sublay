@@ -430,7 +430,7 @@ def _icon(look="on", alpha=1.0):
 class Tray(QtWidgets.QSystemTrayIcon):
     """Live mode's tray icon: translate the clipboard image or a screen region, pause or reset
     listening, pick the profile or unload it, quit. Left click pauses or resumes, or loads the
-    last profile when nothing is loaded."""
+    last profile, paused, when nothing is loaded."""
 
     def __init__(self, cfg, windows, svc):
         super().__init__(_icon("off"))
@@ -512,7 +512,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
             return
         if self.svc.status()["home"] is None:
             last = config.last_profile()
-            self.svc.set_home(last if last is not None and (last == "" or last in config.profiles()) else "")
+            self.svc.set_home(last if last is not None and (last == "" or last in config.profiles()) else "",
+                              paused=True)
         else:
             self.svc.toggle_pause()
 

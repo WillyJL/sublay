@@ -99,12 +99,12 @@ class Service(QtCore.QObject):
 
     # GUI side
 
-    def set_home(self, profile):
+    def set_home(self, profile, paused=False):
         """profile: a name, "" for config.toml alone, None to unload."""
         with self.cv:
             # Split channels is about the audio, not the profile: a choice made in the tray stays.
             split = {"split": self.home.overrides["split"]} if "split" in self.home.overrides else {}
-            self.home = Home(profile, split)
+            self.home = Home(profile, split, paused)
             self.error = None
             self.cv.notify_all()
         if profile is not None:
