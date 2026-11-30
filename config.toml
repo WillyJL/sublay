@@ -286,8 +286,9 @@ url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP
 # Live mode serves images (from --image and the browser extension) and --subs jobs on
 # 127.0.0.1:port.
 port = 8738
-# After the last --subs job sent to live mode, keep its models loaded this many seconds before
-# going back to what was loaded before, so a batch of jobs doesn't reload them between each.
+# After the last --subs job sent to live mode, keep its models loaded (and listening paused) this
+# many seconds before going back to what was loaded before, so a batch of jobs doesn't reload
+# them, or start listening, between each.
 grace_secs = 10
 
 [overlay]

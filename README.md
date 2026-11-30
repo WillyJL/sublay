@@ -48,20 +48,20 @@ the tray's *Profile* menu: *Default* (`config.toml` alone), one of `profiles/`, 
 to unload again. `-p` or any model option on the command line loads that setup at startup.
 
 The icon is grey with nothing loaded, pulses while loading, is yellow while listening, dimmed
-with a pause mark while paused, and blue while another profile is loaded for a `--subs` job.
-Left-clicking it pauses or resumes listening, or, with nothing loaded, loads the profile last
-picked without listening yet (remembered in `~/.config/sublay/state.toml`). The menu also has
-*Translate clipboard image*, *Translate region…*, *Pause listening* (stops capturing audio
-altogether), *Reset listening* (starts over as if just launched: the line being heard, the
-VAD's state and the translation context are forgotten) and *Split channels* (like `--split`;
-kept when switching profiles).
+with a pause mark while paused, and blue while `--subs` jobs run. Left-clicking it pauses or
+resumes listening, or, with nothing loaded, loads the profile last picked without listening
+yet (remembered in `~/.config/sublay/state.toml`). The menu also has *Translate clipboard
+image*, *Translate region…*, *Pause listening* (stops capturing audio altogether), *Reset
+listening* (starts over as if just launched: the line being heard, the VAD's state and the
+translation context are forgotten) and *Split channels* (like `--split`; kept when switching
+profiles).
 
 `--subs` hands its job to a running live mode instead of loading the models a second time. Live
 mode queues it, loads the profile and models it asks for (pausing listening meanwhile), and
 the command prints the job's log as it goes; Ctrl+C cancels the job. Jobs for the models
 already loaded go first, as long as no job for other models was waiting before them. After
-the last one live mode keeps those models a while (`[live] grace_secs`) in case more come, then
-goes back to what it had loaded, or to nothing.
+the last one live mode keeps those models, and listening paused, a while (`[live] grace_secs`)
+in case more come, then goes back to what it had loaded, or to nothing.
 
 ### Subtitling files
 

@@ -399,8 +399,8 @@ class Windows(QtCore.QObject):
 
 
 def _icon(look="on", alpha=1.0):
-    """on: yellow; paused: dimmed yellow with a pause mark; job: blue, another profile's models
-    loaded for a --subs job; off: grey (alpha fades it, for the pulse while loading)."""
+    """on: yellow; paused: dimmed yellow with a pause mark; job: blue, --subs jobs running (or
+    just ran, see [live] grace_secs); off: grey (alpha fades it, for the pulse while loading)."""
     pm = QtGui.QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QtGui.QPainter(pm)
@@ -475,7 +475,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.region.setEnabled(st["translate"])
         self.pause_action.setEnabled(st["home"] is not None)
         self.pause_action.setChecked(st["paused"])
-        self.reset_action.setEnabled(st["listening"])
+        self.reset_action.setEnabled(st["live"])
         self.split_action.setEnabled(st["home"] is not None)
         self.split_action.setChecked(st["split"])
         if a := self.profile_actions.get(st["home"]):
@@ -490,13 +490,15 @@ class Tray(QtWidgets.QSystemTrayIcon):
                 self.setIcon(_icon("off"))
                 tip = "sublay: no profile loaded"
             else:
-                self.setIcon(_icon("job" if st["foreign"] else "paused" if st["paused"] or not st["listening"]
-                                   else "on"))
+                self.setIcon(_icon("job" if st["busy"] or st["foreign"]
+                                   else "paused" if st["paused"] or not st["listening"] else "on"))
                 tip = f"sublay: {profile_name(st['active'])}{' (paused)' if st['paused'] else ''}"
                 if st["job"] is not None:
                     tip = f"sublay: {profile_name(st['active'])}, subs job"
                     if st["queued"]:
                         tip += f" ({st['queued']} queued)"
+                elif st["busy"]:
+                    tip = f"sublay: {profile_name(st['active'])}, waiting for more subs jobs"
                 if st["home"] != st["active"]:
                     tip += f"\nthen {'nothing loaded' if st['home'] is None else profile_name(st['home'])}"
         if st["error"]:

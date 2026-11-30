@@ -83,6 +83,8 @@ class Service(QtCore.QObject):
         # models waited. Later ones go after the switch, so no job waits forever.
         self.batch = set()
         self.grace = base_cfg["live"]["grace_secs"]
+        # While set (a time.monotonic()), the last job's models stay loaded and listening paused.
+        self.grace_until = None
         self.image_users = 0
         self.home_cache = (None, None)
         self.error = None
@@ -145,9 +147,11 @@ class Service(QtCore.QObject):
             return {"state": self.state, "loading": self.loading, "home": self.home.profile,
                     "paused": self.home.paused, "active": self.cfg["_profile"] if self.cfg else None,
                     "foreign": self._foreign(),
+                    "busy": self.job is not None or self.grace_until is not None,
                     "split": bool(self._home_config() and self._home_config()["audio"].get("split_channels")),
                     "translate": not self._unavailable(), "unavailable": self._unavailable(),
-                    "error": self.error, "listening": self.live is not None and self.job is None,
+                    "error": self.error, "live": self.live is not None,
+                    "listening": self.live is not None and not self.live_paused,
                     "job": self.job.profile if self.job else None, "queued": len(self.jobs)}
 
     # Jobs (HTTP threads)
@@ -273,17 +277,18 @@ class Service(QtCore.QObject):
         return job
 
     def _loop(self):
-        grace_until = grace_home = None
+        grace_home = None
         while True:
             with self.cv:
                 while not self.quitting and not self.jobs:
-                    if grace_until is not None:
+                    if self.grace_until is not None:
                         # Kept for more jobs a while; a choice made in the tray meanwhile ends it.
-                        left = grace_until - time.monotonic()
+                        left = self.grace_until - time.monotonic()
                         if left > 0 and self.home.ident() + (self.home.paused,) == grace_home:
                             self.cv.wait(left)
                             continue
-                        grace_until = None
+                        self.grace_until = None
+                        self.changed.emit()
                     if not self._at_home():
                         break
                     self.cv.wait()
@@ -292,15 +297,16 @@ class Service(QtCore.QObject):
                 job = self._pick() if self.jobs else None
                 if job:
                     self.job = job
-                    grace_until = None
+                    self.grace_until = None
                 home = Home(self.home.profile, dict(self.home.overrides), self.home.paused)
             if job:
                 self._run_job(job)
                 with self.cv:
                     self.job = None
                     idle = not self.jobs
-                    if idle and self.grace > 0 and self._foreign():
-                        grace_until = time.monotonic() + self.grace
+                    # Even on the user's own models: listening would start just to stop for the next job.
+                    if idle and self.grace > 0:
+                        self.grace_until = time.monotonic() + self.grace
                         grace_home = self.home.ident() + (self.home.paused,)
                 self.changed.emit()
                 continue
