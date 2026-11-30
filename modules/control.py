@@ -16,6 +16,10 @@ from .core import dlog, log
 MAX_BODY = 64 << 20
 
 
+class Unavailable(Exception):
+    """Translation can't be done right now (nothing loaded, or translation off): a 503."""
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "sublay"
     protocol_version = "HTTP/1.1"
@@ -50,7 +54,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._allowed():
             return
         if urllib.parse.urlsplit(self.path).path == "/health":
-            self._reply(200, {"ok": True, "translate": self.server.translate is not None})
+            self._reply(200, {"ok": True, **self.server.status()})
         else:
             self._reply(404, {"error": "not found"})
 
@@ -70,9 +74,6 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply(413, {"error": "image too large"})
             return
         data = self.rfile.read(n)
-        if self.server.translate is None:
-            self._reply(503, {"error": "translation is disabled"})
-            return
         try:
             image.check(data)
         except image.Image.UnidentifiedImageError:
@@ -85,11 +86,17 @@ class _Handler(BaseHTTPRequestHandler):
             except (KeyError, ValueError):
                 self._reply(400, {"error": "x, y, w and h must all be integers"})
                 return
+            if error := self.server.status().get("unavailable"):
+                self._reply(503, {"error": error})
+                return
             self.server.show(data, query.get("title", ["image"])[0], region)
             self._reply(202, {"ok": True})
             return
         try:
             res = self.server.translate(data)
+        except Unavailable as e:
+            self._reply(503, {"error": str(e)})
+            return
         except OSError as e:
             log(f"image translation failed: {e}")
             self._reply(502, {"error": f"translation failed: {e}"})
@@ -108,11 +115,12 @@ class _Handler(BaseHTTPRequestHandler):
         dlog("http:", fmt % args)
 
 
-def serve(cfg, translate, show):
-    """Starts the server on [image] port in a daemon thread. translate(data) -> image.Result, or
-    None when translation is off; show(data, title, region) opens a result window, over region
-    ([x, y, w, h] in screen coordinates) if given. Returns the server, or None if the port is
-    taken."""
+def serve(cfg, translate, show, status):
+    """Starts the server on [image] port in a daemon thread. translate(data) -> image.Result,
+    raising Unavailable when it can't right now; show(data, title, region) opens a result window,
+    over region ([x, y, w, h] in screen coordinates) if given; status() -> a dict for /health,
+    whose "unavailable" (why images can't be translated now, if they can't) /show checks first.
+    Returns the server, or None if the port is taken."""
     port = cfg["image"]["port"]
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
@@ -120,7 +128,7 @@ def serve(cfg, translate, show):
         log(f"image server not started: 127.0.0.1:{port}: {e.strerror}")
         return None
     srv.daemon_threads = True
-    srv.translate, srv.show = translate, show
+    srv.translate, srv.show, srv.status = translate, show, status
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     log(f"image server on http://127.0.0.1:{port}")
     return srv

@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from . import image
+from . import config, image
 from .core import log
 
 Qt = QtCore.Qt
@@ -398,13 +398,15 @@ class Windows(QtCore.QObject):
         return len(self.windows)
 
 
-def _icon(on=True):
-    """Yellow while listening, grey while paused."""
+def _icon(look="on", alpha=1.0):
+    """on: yellow; paused: dimmed yellow with a pause mark; off: grey (alpha fades it, for the
+    pulse while loading)."""
     pm = QtGui.QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QtGui.QPainter(pm)
     p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-    p.setBrush(QtGui.QColor("#ffe9a8" if on else "#9a9a9a"))
+    p.setOpacity(alpha)
+    p.setBrush(QtGui.QColor({"on": "#ffe9a8", "paused": "#b3a476", "off": "#9a9a9a"}[look]))
     p.setPen(Qt.PenStyle.NoPen)
     p.drawRoundedRect(4, 4, 56, 56, 12, 12)
     f = p.font()
@@ -413,37 +415,95 @@ def _icon(on=True):
     p.setFont(f)
     p.setPen(QtGui.QColor("#202020"))
     p.drawText(QtCore.QRect(0, 0, 64, 64), Qt.AlignmentFlag.AlignCenter, "訳")
+    if look == "paused":
+        p.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 3))
+        p.setBrush(QtGui.QColor("#202020"))
+        p.drawEllipse(36, 36, 26, 26)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QtGui.QColor("#ffffff"))
+        p.drawRect(43, 42, 4, 14)
+        p.drawRect(51, 42, 4, 14)
     p.end()
     return QtGui.QIcon(pm)
 
 
 class Tray(QtWidgets.QSystemTrayIcon):
-    """Live mode's tray icon: translate the clipboard image or a screen region, pause or
-    reset listening, quit. Left click pauses or resumes too."""
+    """Live mode's tray icon: translate the clipboard image or a screen region, pause or reset
+    listening, pick the profile or unload it, quit. Left click pauses or resumes, or loads the
+    last profile when nothing is loaded."""
 
-    def __init__(self, cfg, windows, translate, overlay, pipeline):
-        super().__init__(_icon())
-        self.cfg, self.windows, self.translate = cfg, windows, translate
-        self.overlay, self.pipeline = overlay, pipeline
-        self.setToolTip("sublay")
+    def __init__(self, cfg, windows, svc):
+        super().__init__(_icon("off"))
+        self.cfg, self.windows, self.svc = cfg, windows, svc
+        # The pulse while loading: frames precomputed, swapped in by a timer.
+        self.pulse_frames = [_icon("off", 0.55 + 0.45 * math.cos(2 * math.pi * i / 12)) for i in range(12)]
+        self.pulse_i = 0
+        self.pulse = QtCore.QTimer(self, interval=120, timeout=self._pulse)
         m = QtWidgets.QMenu()
-        clip = m.addAction("Translate clipboard image", self._clipboard)
-        clip.setEnabled(translate is not None)
-        region = m.addAction("Translate region…", lambda: QtCore.QTimer.singleShot(300, self._region))
-        region.setEnabled(translate is not None)
-        self.pause_action = m.addAction("Pause listening", self._toggle_pause)
+        self.clip = m.addAction("Translate clipboard image", self._clipboard)
+        self.region = m.addAction("Translate region…", lambda: QtCore.QTimer.singleShot(300, self._region))
+        m.addSeparator()
+        self.pause_action = m.addAction("Pause listening", svc.toggle_pause)
         self.pause_action.setCheckable(True)
-        m.addAction("Reset listening", self._reset)
+        self.reset_action = m.addAction("Reset listening", svc.reset)
+        self.profiles = m.addMenu("Profile")
+        group = QtGui.QActionGroup(self.profiles)
+        self.profile_actions = {}
+        for name in ["", *config.profiles(), None]:
+            if name is None:
+                self.profiles.addSeparator()
+            a = self.profiles.addAction("Disable" if name is None else "Default" if name == "" else name,
+                                        lambda name=name: svc.set_home(name))
+            a.setCheckable(True)
+            group.addAction(a)
+            self.profile_actions[name] = a
         m.addSeparator()
         m.addAction("Quit", app().quit)
+        m.aboutToShow.connect(self._refresh)
         self.menu = m
         self.setContextMenu(m)
         self.activated.connect(self._activated)
+        svc.changed.connect(self._refresh)
+        self._refresh()
         self.show()
 
+    def _refresh(self):
+        st = self.svc.status()
+        self.clip.setEnabled(st["translate"])
+        self.region.setEnabled(st["translate"])
+        self.pause_action.setEnabled(st["home"] is not None)
+        self.pause_action.setChecked(st["paused"])
+        self.reset_action.setEnabled(st["listening"])
+        if a := self.profile_actions.get(st["home"]):
+            a.setChecked(True)
+        if st["state"] == "loading":
+            if not self.pulse.isActive():
+                self.pulse.start()
+            tip = f"sublay: loading {profile_name(st['loading'] if st['loading'] is not None else st['home'])}…"
+        else:
+            self.pulse.stop()
+            if st["state"] == "off":
+                self.setIcon(_icon("off"))
+                tip = "sublay: no profile loaded"
+            else:
+                self.setIcon(_icon("paused" if st["paused"] or not st["listening"] else "on"))
+                tip = f"sublay: {profile_name(st['active'])}{' (paused)' if st['paused'] else ''}"
+        if st["error"]:
+            tip += f"\n{st['error']}"
+        self.setToolTip(tip)
+
+    def _pulse(self):
+        self.pulse_i = (self.pulse_i + 1) % len(self.pulse_frames)
+        self.setIcon(self.pulse_frames[self.pulse_i])
+
     def _activated(self, reason):
-        if reason == QtWidgets.QSystemTrayIcon.ActivationReason.Trigger:
-            self.pause_action.trigger()
+        if reason != QtWidgets.QSystemTrayIcon.ActivationReason.Trigger:
+            return
+        if self.svc.status()["home"] is None:
+            last = config.last_profile()
+            self.svc.set_home(last if last is not None and (last == "" or last in config.profiles()) else "")
+        else:
+            self.svc.toggle_pause()
 
     def _clipboard(self):
         data = read_clipboard()
@@ -454,24 +514,15 @@ class Tray(QtWidgets.QSystemTrayIcon):
         except image.Image.UnidentifiedImageError:
             self.showMessage("sublay", "No image on the clipboard", QtWidgets.QSystemTrayIcon.MessageIcon.Warning)
             return
-        self.windows.translate(data, "clipboard", self.translate)
+        self.windows.translate(data, "clipboard", self.svc.translate_image)
 
     def _region(self):
         """Delayed after the menu click, so the closing menu isn't in the screenshot."""
         def done(data, rect):
             if data is not None:
-                self.windows.translate(data, "region", self.translate, rect)
+                self.windows.translate(data, "region", self.svc.translate_image, rect)
         pick_region(self.cfg, done)
 
-    def _toggle_pause(self):
-        paused = self.pause_action.isChecked()
-        self.pipeline.pause(paused)
-        self.overlay.set_paused(paused)
-        self.setToolTip("sublay (paused)" if paused else "sublay")
-        self.setIcon(_icon(not paused))
-        log("paused" if paused else "listening again")
 
-    def _reset(self):
-        self.pipeline.reset()
-        self.overlay.clear()
-        log("reset")
+def profile_name(profile):
+    return "Default" if profile == "" else str(profile)

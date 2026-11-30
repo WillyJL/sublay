@@ -1,3 +1,5 @@
+import json
+import os
 import tomllib
 from pathlib import Path
 
@@ -24,3 +26,52 @@ def load(profile=None):
             raise SystemExit(f"no profile {path}; available: {have}")
         _merge(cfg, tomllib.loads(path.read_text()))
     return cfg
+
+
+def profiles():
+    return sorted(p.stem for p in PROFILES.glob("*.toml"))
+
+
+def apply(cfg, ov):
+    """Command-line overrides (sublay.py's options, by dest) over a loaded config; only the
+    ones given (not None/False) apply."""
+    if ov.get("stt"):
+        cfg["stt"]["model"] = ov["stt"]
+    if ov.get("stt_context") is not None:
+        cfg["stt"]["context"] = ov["stt_context"]
+    if ov.get("stt_vocabulary") is not None:
+        cfg["stt"]["vocabulary"] = [t.strip() for t in ov["stt_vocabulary"].split(",") if t.strip()]
+    if ov.get("translator"):
+        cfg["translate"]["model"] = ov["translator"]
+    if ov.get("no_translate"):
+        cfg["translate"]["enabled"] = False
+    if ov.get("split"):
+        cfg["audio"]["split_channels"] = True
+    if ov.get("live_file"):
+        cfg["audio"]["file"] = ov["live_file"]
+    if ov.get("live_no_partial"):
+        cfg["translate"]["partial"] = False
+    return cfg
+
+
+def _state_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return Path(base) / "sublay" / "state.toml"
+
+
+def last_profile():
+    """The profile last loaded by hand in live mode: a name, "" for config.toml alone, or None
+    if there is none yet."""
+    try:
+        p = tomllib.loads(_state_path().read_text()).get("profile")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    return p if isinstance(p, str) else None
+
+
+def save_last_profile(name):
+    path = _state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(f"profile = {json.dumps(name or '')}\n")
+    tmp.replace(path)

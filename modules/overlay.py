@@ -1,14 +1,12 @@
 """Live click-through subtitle overlay."""
 import collections
 import os
-import signal
-import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from . import control, core, gui, image
+from . import core
 from .core import log
 
 
@@ -194,40 +192,3 @@ class Overlay(QtWidgets.QWidget):
         self.lines.pop(uid, None)
         self.render()
 
-
-def run(cfg):
-    app = QtWidgets.QApplication(sys.argv)
-    bridge = Bridge()
-    overlay = Overlay(cfg)
-    bridge.source.connect(overlay.on_source)
-    bridge.translation.connect(overlay.on_translation)
-    bridge.drop.connect(overlay.on_drop)
-
-    pipeline = core.Pipeline(cfg, QtSink(bridge))
-    server = None
-    try:
-        # Result windows and the tray come and go; only Quit or a signal ends live mode.
-        app.setQuitOnLastWindowClosed(False)
-        windows = gui.Windows()
-        translate = None
-        if pipeline.server:
-            translate = lambda data: image.translate_image(data, cfg, pipeline.server.port)
-        server = control.serve(cfg, translate, lambda data, title, region: windows.translate(
-            data, title, translate, region))
-        tray = gui.Tray(cfg, windows, translate, overlay, pipeline)  # kept alive for the loop
-        pipeline.start()
-        log("running; Ctrl+C to quit")
-        if cfg["overlay"]["ready_secs"]:
-            via = f" + {cfg['translate']['model']}" if cfg["translate"]["enabled"] else ""
-            overlay.status(f"sublay running ({cfg['stt']['model']}{via})", cfg["overlay"]["ready_secs"])
-
-        signal.signal(signal.SIGINT, lambda *a: app.quit())
-        signal.signal(signal.SIGTERM, lambda *a: app.quit())
-        # Let the Python interpreter run so signal handlers fire while Qt's loop is idle.
-        tick = QtCore.QTimer(interval=200, timeout=lambda: None)
-        tick.start()
-        app.exec()
-    finally:
-        if server:
-            server.shutdown()
-        pipeline.stop()

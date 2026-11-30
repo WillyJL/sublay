@@ -39,14 +39,33 @@ def dlog(*a):
         log("DEBUG", *a)
 
 
+def _run_dir():
+    run_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/sublay-{os.getuid()}"
+    os.makedirs(run_dir, mode=0o700, exist_ok=True)
+    return run_dir
+
+
+def live_instance():
+    """One live mode at a time. Separate from single_instance(): live mode holds that one only
+    while a profile is loaded, so --subs and --image can run on their own while it's idle."""
+    f = open(os.path.join(_run_dir(), "sublay-live.lock"), "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.seek(0)
+        sys.exit(f"sublay live mode is already running (pid {f.read().strip() or '?'})")
+    f.truncate(0)
+    f.write(str(os.getpid()))
+    f.flush()
+    return f
+
+
 def single_instance(give_up=None, image=False):
     """The instance lock, held until the returned file is closed or the process exits (the kernel
     drops it then, so a crash never leaves a stale lock). If another instance holds it: exits, or
     waits when that's a short-lived image translation (image=True marks this one as such), or with
     give_up, waits for it but returns None as soon as give_up() is true."""
-    run_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/sublay-{os.getuid()}"
-    os.makedirs(run_dir, mode=0o700, exist_ok=True)
-    f = open(os.path.join(run_dir, "sublay.lock"), "a+")
+    f = open(os.path.join(_run_dir(), "sublay.lock"), "a+")
     waiting = False
     while True:
         try:
@@ -757,7 +776,14 @@ class Translator(threading.Thread):
         self.busy = False
         self.done_uids = set()
         self.dropped = set()
+        self.stopped = False
         self.on_final_translation = lambda uid, text, out: None
+
+    def stop(self):
+        """Ends the thread once the line in hand, if any, is done."""
+        with self.cv:
+            self.stopped = True
+            self.cv.notify_all()
 
     def final(self, uid, text, lang):
         with self.cv:
@@ -797,8 +823,10 @@ class Translator(threading.Thread):
     def run(self):
         while True:
             with self.cv:
-                while not self.finals and not self.pending_partial:
+                while not self.finals and not self.pending_partial and not self.stopped:
                     self.cv.wait()
+                if self.stopped:
+                    return
                 if self.finals:
                     job, is_final = self.finals.popleft(), True
                 else:
@@ -959,36 +987,75 @@ class NoTranslator:
     def reset(self):
         pass
 
+    def stop(self):
+        pass
 
-class Pipeline:
-    """Loads the models and wires captures -> transcribers -> translator into sink.
-    live: realtime capture with partials; otherwise wait() returns once the input file is done."""
 
-    def __init__(self, cfg, sink, live=True):
+def engine_key(cfg):
+    """What decides the models an Engine loads: configs with the same key can share one."""
+    stt, tr = cfg["stt"], cfg["translate"]
+    key = {"vad": stt["models"][cfg["vad"]["model"]], "stt": stt["models"][stt["model"]],
+           "backend": stt["backend"], "device": stt["device"], "translate": tr["enabled"]}
+    if tr["enabled"]:
+        key.update(translator=tr["models"][tr["model"]], server=tr["server"])
+    return json.dumps(key, sort_keys=True)
+
+
+class Engine:
+    """The heavy part: VAD and STT models, and the llama-server when translating. Pipelines run
+    on one; several can share it (one at a time on the STT, which has a lock)."""
+
+    def __init__(self, cfg):
         stt = cfg["stt"]
         models = stt["models"]
-        vad_model = tc.Model(ROOT / models[cfg["vad"]["model"]]["file"], backend="cpu")
-        log(f"loading STT model {stt['model']}")
-        stt_model = tc.Model(ROOT / models[stt["model"]]["file"], backend=stt["backend"],
-                             device=pick_device(stt["device"]))
+        self.key = engine_key(cfg)
         self.server = None
-        self.captures = []
-        self.transcribers = []
+        self.vad_model = tc.Model(ROOT / models[cfg["vad"]["model"]]["file"], backend="cpu")
         try:
+            log(f"loading STT model {stt['model']}")
+            self.stt_model = tc.Model(ROOT / models[stt["model"]]["file"], backend=stt["backend"],
+                                      device=pick_device(stt["device"]))
+            self.stt_lock = threading.Lock()
             if cfg["translate"]["enabled"]:
                 tm = cfg["translate"]["models"][cfg["translate"]["model"]]
                 log(f"translator {cfg['translate']['model']}")
                 self.server = LlamaServer(cfg, tm)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        if self.server:
+            self.server.stop()
+        for m in (getattr(self, "stt_model", None), self.vad_model):
+            if m:
+                m.close()
+
+
+class Pipeline:
+    """Wires captures -> transcribers -> translator into sink, on engine (or on an Engine of its
+    own, closed with the pipeline). live: realtime capture with partials; otherwise wait()
+    returns once the input file is done."""
+
+    def __init__(self, cfg, sink, live=True, engine=None):
+        self.cfg = cfg
+        self.own_engine = engine is None
+        self.engine = engine = engine or Engine(cfg)
+        self.server = engine.server
+        self.captures = []
+        self.transcribers = []
+        self.translator = NoTranslator()
+        self.crosstalk = None
+        try:
+            if self.server:
                 self.translator = Translator(cfg, self.server.port, sink)
                 self.translator.start()
-            else:
-                self.translator = NoTranslator()
-            session, stt_lock, uids = stt_model.session(), threading.Lock(), itertools.count()
+            session, stt_lock, uids = engine.stt_model.session(), engine.stt_lock, itertools.count()
             split = cfg["audio"].get("split_channels")
             dedupe = cfg["audio"]["split_dedupe"]
             crosstalk = self.crosstalk = Crosstalk(dedupe, sink, self.translator) if split and dedupe else None
             for channel in (0, 1) if split else (-1,):
-                capture = Capture(cfg, vad_model, uids, channel, realtime=live)
+                capture = Capture(cfg, engine.vad_model, uids, channel, realtime=live)
                 t = Transcriber(cfg, session, stt_lock, capture, sink, self.translator, partials=live,
                                 crosstalk=crosstalk)
                 capture.on_final = lambda *final, q=t.finals: q.put(final)
@@ -1029,5 +1096,9 @@ class Pipeline:
     def stop(self):
         for c in self.captures:
             c.stop()
-        if self.server:
-            self.server.stop()
+        for t in self.transcribers:
+            if t.ident:
+                t.join()
+        self.translator.stop()
+        if self.own_engine:
+            self.engine.close()

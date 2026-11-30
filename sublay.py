@@ -69,35 +69,29 @@ def main():
         from modules import control
         control.run_image(cfg, args.image, args.output)
         return
+    overrides = {k: getattr(args, k) for k in ("stt", "stt_context", "stt_vocabulary", "translator", "no_translate",
+                                               "split", "live_file", "live_no_partial")}
+    if args.subs is None and args.fetch is None:
+        # Live mode loads nothing until asked, unless the command line picks a setup.
+        from modules import service
+        given = {k: v for k, v in overrides.items() if v not in (None, False)}
+        home = service.Home()
+        if args.profile is not None or given:
+            home = service.Home(args.profile or "", given)
+            if args.profile is not None:
+                config.save_last_profile(args.profile)
+        core.load_tc(args.verbose)
+        service.run(cfg, home)
+        return
     lock = core.single_instance()  # held until exit
-    if args.stt:
-        cfg["stt"]["model"] = args.stt
-    if args.stt_context is not None:
-        cfg["stt"]["context"] = args.stt_context
-    if args.stt_vocabulary is not None:
-        cfg["stt"]["vocabulary"] = [t.strip() for t in args.stt_vocabulary.split(",") if t.strip()]
-    if args.translator:
-        cfg["translate"]["model"] = args.translator
-    if args.no_translate:
-        cfg["translate"]["enabled"] = False
-    if args.split:
-        cfg["audio"]["split_channels"] = True
-    if args.live_file:
-        cfg["audio"]["file"] = args.live_file
-    if args.live_no_partial:
-        cfg["translate"]["partial"] = False
-
+    config.apply(cfg, overrides)
     if args.fetch is not None:
         from modules.fetch import fetch
         fetch(cfg, args.fetch)
         return
     core.load_tc(args.verbose)
-    if args.subs is not None:
-        from modules import subtitles
-        subtitles.run(cfg, args.subs_mode or "file", args.subs, args.output, args.subs_track, args.subs_format)
-    else:
-        from modules import overlay
-        overlay.run(cfg)
+    from modules import subtitles
+    subtitles.run(cfg, args.subs_mode or "file", args.subs, args.output, args.subs_track, args.subs_format)
 
 
 if __name__ == "__main__":
