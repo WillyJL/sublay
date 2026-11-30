@@ -232,12 +232,14 @@ class Service(QtCore.QObject):
 
     # Image requests (any thread)
 
-    def translate_image(self, data):
+    def translate_image(self, data, inpaint=None):
         with self.cv:
             if why := self._unavailable():
                 raise control.Unavailable(why)
             # The user's profile, not a job's: the models are the same, other settings may not be.
             cfg, port = self._home_config(), self.engine.server.port
+            if inpaint:
+                cfg = {**cfg, "image": {**cfg["image"], "inpaint": inpaint}}
             self.image_users += 1
         try:
             return image.translate_image(data, cfg, port)
@@ -459,8 +461,8 @@ def run(base_cfg, home):
     app.setQuitOnLastWindowClosed(False)
     svc = Service(base_cfg, home)
     windows = gui.Windows()
-    server = control.serve(base_cfg, svc.translate_image, lambda data, title, region: windows.translate(
-        data, title, svc.translate_image, region), svc.status, svc.submit, svc.drop)
+    server = control.serve(base_cfg, svc.translate_image, lambda data, title, region, inpaint: windows.translate(
+        data, title, lambda d: svc.translate_image(d, inpaint), region), svc.status, svc.submit, svc.drop)
     tray = gui.Tray(base_cfg, windows, svc)  # kept alive for the loop
     svc.start()
     log("running; Ctrl+C to quit")

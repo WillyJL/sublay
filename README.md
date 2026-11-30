@@ -101,6 +101,7 @@ their text, and text the OCR isn't sure about (most sound effects) is left alone
 ./sublay.py --image -                      # read the image from stdin
 ./sublay.py --image clip                   # the image on the clipboard
 ./sublay.py --image region                 # drag over part of the screen; the result covers it
+./sublay.py --image page.png --image-inpaint lama  # erase with LaMa everywhere (auto, fill, lama)
 ```
 
 With a live instance running, `--image` hands the image to it and returns at once, translated

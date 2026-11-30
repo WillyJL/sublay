@@ -17,6 +17,7 @@ from . import core, image
 from .core import dlog, log
 
 MAX_BODY = 64 << 20
+INPAINT = ("auto", "fill", "lama")
 
 
 class Unavailable(Exception):
@@ -86,6 +87,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply(415, {"error": "not an image format sublay can read"})
             return
         query = urllib.parse.parse_qs(url.query)
+        inpaint = query.get("inpaint", [None])[0]
+        if inpaint not in (None, *INPAINT):
+            self._reply(400, {"error": f"inpaint must be one of {', '.join(INPAINT)}"})
+            return
         if url.path == "/show":
             try:
                 region = [int(query[k][0]) for k in "xywh"] if "x" in query else None
@@ -95,17 +100,21 @@ class _Handler(BaseHTTPRequestHandler):
             if error := self.server.status().get("unavailable"):
                 self._reply(503, {"error": error})
                 return
-            self.server.show(data, query.get("title", ["image"])[0], region)
+            self.server.show(data, query.get("title", ["image"])[0], region, inpaint)
             self._reply(202, {"ok": True})
             return
         try:
-            res = self.server.translate(data)
+            res = self.server.translate(data, inpaint)
         except Unavailable as e:
             self._reply(503, {"error": str(e)})
             return
         except OSError as e:
             log(f"image translation failed: {e}")
             self._reply(502, {"error": f"translation failed: {e}"})
+            return
+        except SystemExit as e:
+            # A setup problem, like inpaint = "lama" without the model.
+            self._reply(500, {"error": str(e.code)})
             return
         except Exception as e:
             log(f"image translation failed: {e!r}")
@@ -164,9 +173,10 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def serve(cfg, translate, show, status, submit=None, drop=None):
-    """Starts the server on [live] port in a daemon thread. translate(data) -> image.Result,
-    raising Unavailable when it can't right now; show(data, title, region) opens a result window,
-    over region ([x, y, w, h] in screen coordinates) if given; status() -> a dict for /health,
+    """Starts the server on [live] port in a daemon thread. translate(data, inpaint) ->
+    image.Result, raising Unavailable when it can't right now (inpaint: an [image] inpaint value
+    for this image, or None); show(data, title, region, inpaint) opens a result window, over
+    region ([x, y, w, h] in screen coordinates) if given; status() -> a dict for /health,
     whose "unavailable" (why images can't be translated now, if they can't) /show checks first;
     submit(req) queues a --subs job (see service.Job), drop(job) unqueues or stops it. Returns the
     server, or None if the port is taken."""
@@ -233,7 +243,7 @@ def _source(cfg, src):
         raise SystemExit(f"can't read {src}: {e.strerror}")
 
 
-def run_image(cfg, src, output):
+def run_image(cfg, src, output, inpaint=None):
     data, title, region = _source(cfg, src)
     try:
         image.check(data)
@@ -243,13 +253,16 @@ def run_image(cfg, src, output):
     if not live(port):
         lock = core.single_instance(give_up=lambda: live(port), image=True)
         if lock is not None:
+            if inpaint:
+                cfg["image"]["inpaint"] = inpaint
             return _standalone(cfg, data, title, region, output, lock)
-    _client(port, data, title, region, output)
+    _client(port, data, title, region, output, inpaint)
 
 
-def _client(port, data, title, region, output):
+def _client(port, data, title, region, output, inpaint):
+    extra = {"inpaint": inpaint} if inpaint else {}
     if output is None:
-        query = {"title": title}
+        query = {"title": title, **extra}
         if region is not None:
             query.update(x=region.x(), y=region.y(), w=region.width(), h=region.height())
         status, body = _request(port, "POST", "/show?" + urllib.parse.urlencode(query), data)
@@ -257,7 +270,7 @@ def _client(port, data, title, region, output):
             raise SystemExit(f"the live instance refused the image: {body.get('error', status)}")
         log("sent to the running sublay")
         return
-    status, body = _request(port, "POST", "/translate", data, timeout=600)
+    status, body = _request(port, "POST", "/translate?" + urllib.parse.urlencode(extra), data, timeout=600)
     if status != 200:
         raise SystemExit(f"translation failed: {body.get('error', status)}")
     _write(output, base64.b64decode(body["png"]))

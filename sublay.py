@@ -49,6 +49,11 @@ def main():
                            "else all, or combined for burn")
     subs.add_argument("--subs-format", choices=["ass", "srt", "vtt"],
                       help="file format for --subs-mode file; default from config, else -o's extension, else ass")
+
+    img = ap.add_argument_group("--image options")
+    img.add_argument("--image-inpaint", choices=["auto", "fill", "lama"],
+                     help="how text is erased: auto (LaMa on busy backgrounds, if fetched), fill (never LaMa) or "
+                          "lama (LaMa everywhere); default from config ([image] inpaint)")
     args = ap.parse_args()
 
     def used(prefix):
@@ -56,6 +61,8 @@ def main():
 
     if args.subs is None and used("subs_"):
         ap.error("--subs-* options need --subs")
+    if args.image is None and used("image_"):
+        ap.error("--image-* options need --image")
     if (args.subs is not None or args.fetch is not None or args.image is not None) and used("live_"):
         ap.error("--live-* options need --live (or no mode)")
     if args.output is not None and args.subs is None and args.image is None:
@@ -67,7 +74,7 @@ def main():
     if args.image is not None:
         # Before the lock: with a live instance running, --image is only its client.
         from modules import control
-        control.run_image(cfg, args.image, args.output)
+        control.run_image(cfg, args.image, args.output, args.image_inpaint)
         return
     # Flags not given are None, not False: a split of False would turn off a profile's split.
     overrides = {k: getattr(args, k) if getattr(args, k) is not False else None
