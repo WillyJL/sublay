@@ -52,7 +52,8 @@ The icon is grey with nothing loaded, pulses while loading, is yellow while list
 with a pause mark while paused, and blue while `--subs` jobs run. Left-clicking it pauses or
 resumes listening, or, with nothing loaded, loads the profile last picked without listening
 yet (remembered in `~/.config/sublay/state.toml`). The menu also has *Translate clipboard
-image*, *Translate region…*, *Pause listening* (stops capturing audio altogether), *Reset
+image*, *Translate region…*, *Active* (unchecking it unloads the profile, checking it loads
+the last one, like clicking the icon), *Pause listening* (stops capturing audio altogether), *Reset
 listening* (starts over as if just launched: the line being heard, the VAD's state and the
 translation context are forgotten) and *Split channels* (like `--split`; kept when switching
 profiles).

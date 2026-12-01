@@ -457,9 +457,9 @@ def _icon(look="on", alpha=1.0):
 
 
 class Tray(QtWidgets.QSystemTrayIcon):
-    """Live mode's tray icon: translate the clipboard image or a screen region, pause or reset
-    listening, pick the profile or unload it, quit. Left click pauses or resumes, or loads the
-    last profile, paused, when nothing is loaded."""
+    """Live mode's tray icon: translate the clipboard image or a screen region, unload the profile
+    or load the last one, pause or reset listening, pick the profile, quit. Left click pauses or
+    resumes, or loads the last profile, paused, when nothing is loaded."""
 
     def __init__(self, cfg, windows, svc):
         super().__init__(_icon("off"))
@@ -472,6 +472,9 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.clip = m.addAction("Translate clipboard image", self._clipboard)
         self.region = m.addAction("Translate region…", lambda: QtCore.QTimer.singleShot(300, self._region))
         m.addSeparator()
+        self.active_action = m.addAction("Active")
+        self.active_action.setCheckable(True)
+        self.active_action.triggered.connect(lambda on: self._load_last() if on else svc.set_home(None))
         self.pause_action = m.addAction("Pause listening", svc.toggle_pause)
         self.pause_action.setCheckable(True)
         self.reset_action = m.addAction("Reset listening", svc.reset)
@@ -502,6 +505,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
         st = self.svc.status()
         self.clip.setEnabled(st["translate"])
         self.region.setEnabled(st["translate"])
+        self.active_action.setChecked(st["home"] is not None)
         self.pause_action.setEnabled(st["home"] is not None)
         self.pause_action.setChecked(st["paused"])
         self.reset_action.setEnabled(st["live"])
@@ -542,11 +546,14 @@ class Tray(QtWidgets.QSystemTrayIcon):
         if reason != QtWidgets.QSystemTrayIcon.ActivationReason.Trigger:
             return
         if self.svc.status()["home"] is None:
-            last = config.last_profile()
-            self.svc.set_home(last if last is not None and (last == "" or last in config.profiles()) else "",
-                              paused=True)
+            self._load_last()
         else:
             self.svc.toggle_pause()
+
+    def _load_last(self):
+        last = config.last_profile()
+        self.svc.set_home(last if last is not None and (last == "" or last in config.profiles()) else "",
+                          paused=True)
 
     def _clipboard(self):
         data = read_clipboard()
