@@ -45,7 +45,8 @@ Live mode is made to run in the background all the time (start it with your sess
 `./sublay.py` loads nothing: no models, no llama-server, no audio capture, just a tray icon
 and the local server for images, the browser extension and `--subs`. Pick what to load from
 the tray's *Profile* menu: *Default* (`config.toml` alone), one of `profiles/`, or *Disable*
-to unload again. `-p` or any model option on the command line loads that setup at startup.
+to unload again; a profile picked there loads with listening paused, until you click the
+icon. `-p` or any model option on the command line loads that setup at startup, listening.
 
 The icon is grey with nothing loaded, pulses while loading, is yellow while listening, dimmed
 with a pause mark while paused, and blue while `--subs` jobs run. Left-clicking it pauses or

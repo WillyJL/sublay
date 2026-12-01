@@ -484,7 +484,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
             if name is None:
                 self.profiles.addSeparator()
             a = self.profiles.addAction("Disable" if name is None else "Default" if name == "" else name,
-                                        lambda name=name: svc.set_home(name))
+                                        lambda name=name: svc.set_home(name, paused=True))
             a.setCheckable(True)
             group.addAction(a)
             self.profile_actions[name] = a
