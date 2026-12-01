@@ -6,7 +6,8 @@ POST /image/translate   image bytes -> {png, w, h, blocks}; ?inpaint= auto|fill|
                         ?progress=1 streams JSON lines: {progress}…, then {result} or {error}
 POST /image/show        image bytes -> opens a result window, over ?x=&y=&w=&h= if given;
                         ?title=, ?inpaint=
-POST /subs/run          a --subs job as JSON -> its log as JSON lines: {log}…, then {done, error}
+POST /subs/run          a --subs job as JSON -> JSON lines: {log} and {progress: [fraction or
+                        null when a step ends, text]}…, then {done, error}
 
 Errors are JSON {error} with a 4xx/5xx status. Only the CLI (no Origin) and the browser extension
 (moz-extension:// Origin, /status and /image/* only) are let in."""
@@ -402,6 +403,8 @@ def run_subs(port, req):
             msg = json.loads(line)
             if "log" in msg:
                 log(msg["log"])
+            if "progress" in msg:
+                core.draw_bar(*msg["progress"])
             if msg.get("done"):
                 if msg["error"]:
                     raise SystemExit(msg["error"])
@@ -410,4 +413,5 @@ def run_subs(port, req):
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     finally:
+        core.draw_bar(None)
         conn.close()

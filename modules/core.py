@@ -8,6 +8,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -32,12 +33,55 @@ tc = None
 
 # Extra receivers of every log line (without the time), e.g. a --subs client of live mode.
 log_taps = []
+# Receivers of progress(frac, text): draw_bar, or a --subs client of live mode.
+progress_taps = []
+_out_lock = threading.RLock()
+_bar = ""
+_progress_at = 0.0
 
 
 def log(*a):
-    print(time.strftime("%H:%M:%S"), *a, flush=True)
+    with _out_lock:
+        if _bar:
+            sys.stdout.write("\r\033[K")
+        print(time.strftime("%H:%M:%S"), *a)
+        sys.stdout.write(_bar)
+        sys.stdout.flush()
     for tap in list(log_taps):
         tap(" ".join(map(str, a)))
+
+
+def progress(frac, text="", force=False):
+    """How far a long step is, frac from 0 to 1, or None once it's over. Throttled unless forced."""
+    global _progress_at
+    now = time.monotonic()
+    if not force and frac is not None and frac < 1 and now - _progress_at < 0.2:
+        return
+    _progress_at = now
+    for tap in list(progress_taps):
+        tap(frac, text)
+
+
+def draw_bar(frac, text=""):
+    """A progress tap: a bar on the terminal's last line, under the log, gone when frac is None."""
+    global _bar
+    if not sys.stdout.isatty():
+        return
+    with _out_lock:
+        bar = ""
+        if frac is not None:
+            n = round(max(0.0, min(frac, 1.0)) * 20)
+            bar = f"{'█' * n}{'░' * (20 - n)} {frac:4.0%}{f' ({text})' if text else ''}"
+            bar = bar[:shutil.get_terminal_size().columns - 1]
+        if bar != _bar:
+            sys.stdout.write(f"\r\033[K{bar}")
+            sys.stdout.flush()
+            _bar = bar
+
+
+def clock(secs):
+    secs = int(secs)
+    return f"{secs // 3600}:{secs // 60 % 60:02}:{secs % 60:02}" if secs >= 3600 else f"{secs // 60}:{secs % 60:02}"
 
 
 def dlog(*a):
@@ -1104,9 +1148,12 @@ class Pipeline:
             self.crosstalk.reset()
         self.translator.reset()
 
-    def wait(self):
+    def wait(self, transcribed=None):
+        """transcribed: called once every line is transcribed, before waiting for translations."""
         for t in self.transcribers:
             t.join()
+        if transcribed:
+            transcribed()
         self.translator.wait_idle()
 
     def stop(self):

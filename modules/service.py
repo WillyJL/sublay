@@ -54,6 +54,9 @@ class Job:
     def say(self, line):
         self.out.put({"log": line})
 
+    def progress(self, frac, text):
+        self.out.put({"progress": [frac, text]})
+
     def finish(self, error=None):
         self.out.put({"done": True, "error": error})
 
@@ -401,6 +404,7 @@ class Service(QtCore.QObject):
     def _run_job(self, job):
         """Runs on the job's models, with listening paused (the STT is shared)."""
         core.log_taps.append(job.say)
+        core.progress_taps.append(job.progress)
         try:
             self._pause_live(True)
             if job.cancel.is_set() or not self._ensure(job.cfg, job.profile, job.cancel.is_set):
@@ -415,6 +419,7 @@ class Service(QtCore.QObject):
             error = str(e) or type(e).__name__
         finally:
             core.log_taps.remove(job.say)
+            core.progress_taps.remove(job.progress)
         log(f"subs job {job.id} {'failed: ' + error if error else 'done'}")
         job.finish(error)
 

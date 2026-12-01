@@ -64,13 +64,21 @@ class Cue:
 
 
 class Collector(core.Sink):
-    def __init__(self):
+    """Keeps the lines, reporting progress through duration (seconds, or None if unknown) as
+    they're heard and, if translating, translated."""
+
+    def __init__(self, duration=None, translating=False):
         self.lines = {}
         self.lock = threading.Lock()
+        self.duration, self.translating = duration, translating
+        self.heard = self.translated = 0.0
+        self.transcribed = False
 
     def timing(self, uid, start, end, pieces):
         with self.lock:
             self.lines[uid] = Line(start, end, pieces)
+            self.heard = max(self.heard, end)
+            self._progress()
 
     def source(self, side, uid, text, lang, final, draft):
         with self.lock:
@@ -82,10 +90,28 @@ class Collector(core.Sink):
         with self.lock:
             if final and uid in self.lines:
                 self.lines[uid].tr = text
+                self.translated = max(self.translated, self.lines[uid].end)
+                self._progress()
+
+    def _progress(self, force=False):
+        if not self.duration:
+            return
+        text = f"{'transcribed ' if self.transcribed else 'transcribing'} {core.clock(self.heard)}"
+        if self.translating:
+            # Translating ends the step, so it's never shown done.
+            text += f", translating {core.clock(self.translated)}"
+        done = self.translated if self.translating else self.heard
+        core.progress(min(done / self.duration, 1), f"{text}, total {core.clock(self.duration)}",
+                      force)
 
     def drop(self, uid):
         with self.lock:
             self.lines.pop(uid, None)
+
+    def done_transcribing(self):
+        with self.lock:
+            self.transcribed = True
+            self._progress(force=True)
 
 
 def _width(text):
@@ -298,6 +324,33 @@ def _run(cmd, capture_output=False, text=False, timeout=None):
             _procs.discard(p)
     _check()
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def _ffmpeg(cmd, duration, what):
+    """Runs an ffmpeg command, reporting its progress through duration (seconds, or None if
+    unknown); returns its exit code. A cancelled job kills it."""
+    _check()
+    cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as p:
+        _procs.add(p)
+        try:
+            for line in p.stdout:
+                key, _, value = line.strip().partition("=")
+                if key == "out_time_us" and value.isdigit() and duration:
+                    at = min(int(value) / 1e6, duration)
+                    core.progress(at / duration, f"{what} {core.clock(at)}, total {core.clock(duration)}")
+        finally:
+            _procs.discard(p)
+            core.progress(None)
+    _check()
+    return p.returncode
+
+
+def duration(info):
+    try:
+        return float(info["format"]["duration"]) or None
+    except (KeyError, ValueError):
+        return None
 
 
 def probe(path):
@@ -532,9 +585,9 @@ def burn(cfg, media, ass, out, info):
                 log(f"{where} failed ({e}), trying software")
                 continue
             log(f"burning in with {where} at {how}")
-            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y", *pre, "-i", str(media), *maps,
+            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *pre, "-i", str(media), *maps,
                    "-vf", f"{vf}{suffix}", *args, *rc, *tail]
-            if _run(cmd).returncode == 0:
+            if _ffmpeg(cmd, duration(info), "burning") == 0:
                 new = video_bitrate(probe(out), video_stream(probe(out)))
                 log(f"video at {new // 1000} kb/s, source {rate // 1000} kb/s")
                 return
@@ -561,7 +614,7 @@ def embed(cfg, media, files, out, info, codec, langs):
                 f"-metadata:s:s:{idx}", f"title={title}", f"-metadata:s:s:{idx}", f"handler_name={title}",
                 f"-disposition:s:{idx}", "default" if i == 0 else "0"]
     cmd.append(str(out))
-    if _run(cmd).returncode:
+    if _ffmpeg(cmd, duration(info), "embedding"):
         raise SystemExit("ffmpeg failed to embed subtitles")
 
 
@@ -583,6 +636,7 @@ def refine(translator, lines, cfg):
     log(f"second pass: retranslating {len(todo)} lines with {n_after} lines of lookahead")
     for i, line in enumerate(todo):
         _check()
+        core.progress(i / len(todo), f"second pass, line {i + 1} of {len(todo)}")
         after = [l.src for l in todo[i + 1:i + 1 + n_after]]
         try:
             out = translator.translate(line.src, history[-n_before:] if n_before else [], after)
@@ -598,6 +652,7 @@ def refine(translator, lines, cfg):
             line.tr = out
         if first or line.tr:
             history.append((None, line.src, first or line.tr))
+    core.progress(None)
 
 
 def _lang(code):
@@ -624,6 +679,7 @@ def run(cfg, mode, media, output, track, fmt=None, engine=None, cancel=None):
     try:
         _run_job(cfg, mode, media, output, track, fmt, engine, running)
     finally:
+        core.progress(None)
         done.set()
         _cancel = None
 
@@ -667,13 +723,14 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
         raise SystemExit("output would overwrite the input")
 
     cfg["audio"]["file"] = str(media)
-    sink = Collector()
+    sink = Collector(duration(info), translating)
     pipeline = core.Pipeline(cfg, sink, live=False, engine=engine)
     running.append(pipeline)
     try:
         _check()
         pipeline.start()
-        pipeline.wait()
+        pipeline.wait(sink.done_transcribing)
+        core.progress(None)
         _check()
         lines = sorted((l for l in sink.lines.values() if l.src), key=lambda l: l.start)
         if translating and s["second_pass"] and lines:

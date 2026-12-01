@@ -109,6 +109,7 @@ def main():
         return
     core.load_tc(args.verbose)
     from modules import subtitles
+    core.progress_taps.append(core.draw_bar)
     subtitles.run(cfg, args.subs_mode or "file", args.subs, args.output, args.subs_track, args.subs_format)
 
 
