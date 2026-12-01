@@ -7,8 +7,9 @@ if (!globalThis.sublayLoaded) {
   // img -> {key, state: busy|translated|original, anim, note, saved, url, png, density, title}
   const entries = new WeakMap();
   const keys = new Map();
-  // Images showing their original again, whose "original image" note follows them on scroll.
-  const originals = new Set();
+  // Shown messages -> {img, hide}, for keeping them on their image.
+  const pinned = new Map();
+  let following = false;
   let next = 0;
 
   const target = (id) => {
@@ -20,8 +21,7 @@ if (!globalThis.sublayLoaded) {
     const e = entries.get(img);
     if (!e) return;
     e.anim?.cancel();
-    e.note?.remove();
-    originals.delete(img);
+    unpin(img, e);
     keys.delete(e.key);
     entries.delete(img);
   };
@@ -29,41 +29,66 @@ if (!globalThis.sublayLoaded) {
   // A message box at the image's top left, styled through the CSSOM so page CSP can't block it.
   function note(img, text, t = document.createElement("div")) {
     t.textContent = `sublay: ${text}`;
-    const r = img?.isConnected ? img.getBoundingClientRect() : { left: 0, top: 0 };
     const style = {
       position: "fixed", "z-index": "2147483647", "max-width": "360px", padding: "6px 10px",
-      left: `${Math.max(8, Math.min(r.left + 8, innerWidth - 376))}px`,
-      top: `${Math.max(8, Math.min(r.top + 8, innerHeight - 48))}px`,
       background: "rgba(0, 0, 0, 0.85)", color: "#fff", font: "13px/1.4 sans-serif",
       "border-radius": "6px", "pointer-events": "none", "white-space": "pre-wrap",
     };
     for (const [k, v] of Object.entries(style)) t.style.setProperty(k, v, "important");
+    place(img, t);
     if (!t.isConnected) document.documentElement.append(t);
     return t;
   }
 
+  function place(img, t) {
+    const r = img?.isConnected ? img.getBoundingClientRect() : { left: 0, top: 0 };
+    t.style.setProperty("left", `${Math.max(8, Math.min(r.left + 8, innerWidth - 376))}px`, "important");
+    t.style.setProperty("top", `${Math.max(8, Math.min(r.top + 8, innerHeight - 48))}px`, "important");
+  }
+
+  // Messages stay on their image, moved along every frame while shown. Errors are kept in the
+  // window when it's out of view, so they aren't missed; progress and "original image" hide.
   function toast(img, text) {
     const t = note(img, text);
+    if (img) track(img, t, false);
     setTimeout(() => t.remove(), 6000);
   }
 
-  // Unlike the other messages, kept only while the image is in view.
-  function originalNote(img, t) {
-    t = note(img, "original image", t);
+  function pin(img, e, text) {
+    e.note = note(img, text, e.note || undefined);
+    track(img, e.note, true);
+  }
+
+  function unpin(img, e) {
+    e.note?.remove();
+    e.note = null;
+  }
+
+  function track(img, t, hide) {
+    pinned.set(t, { img, hide });
+    stick(t, img, hide);
+    if (!following) {
+      following = true;
+      requestAnimationFrame(follow);
+    }
+  }
+
+  function stick(t, img, hide) {
+    place(img, t);
+    if (!hide) return;
     const r = img.getBoundingClientRect();
     const seen = img.isConnected && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
     t.style.setProperty("display", seen ? "block" : "none", "important");
-    return t;
   }
 
-  const follow = () => {
-    for (const img of originals) {
-      const e = entries.get(img);
-      if (e?.note) originalNote(img, e.note);
+  function follow() {
+    for (const [t, { img, hide }] of pinned) {
+      if (t.isConnected) stick(t, img, hide);
+      else pinned.delete(t);
     }
-  };
-  addEventListener("scroll", follow, { capture: true, passive: true });
-  addEventListener("resize", follow, { passive: true });
+    following = pinned.size > 0;
+    if (following) requestAnimationFrame(follow);
+  }
 
   // The attributes that decide what an <img> shows; a <picture>'s sources override its own.
   function save(img) {
@@ -98,14 +123,11 @@ if (!globalThis.sublayLoaded) {
 
   function show(img, e, translated) {
     e.state = translated ? "translated" : "original";
-    e.note?.remove();
-    e.note = null;
-    originals.delete(img);
+    unpin(img, e);
     if (translated) swap(img, e, e.url);
     else {
       restore(img, e.saved);
-      e.note = originalNote(img);
-      originals.add(img);
+      pin(img, e, "original image");
     }
   }
 
@@ -193,8 +215,7 @@ if (!globalThis.sublayLoaded) {
     if (msg.type === "read") return read(img, e.src);
 
     if (msg.type === "progress") {
-      // Moved along with the image on each update, in case the page scrolled.
-      if (e.state === "busy") e.note = note(img, msg.text, e.note);
+      if (e.state === "busy") pin(img, e, msg.text);
       return null;
     }
 
@@ -206,8 +227,7 @@ if (!globalThis.sublayLoaded) {
 
     if (msg.type === "done") {
       e.anim.cancel();
-      e.note?.remove();
-      e.note = null;
+      unpin(img, e);
       const texts = msg.blocks.map((b) => b.translation).filter(Boolean);
       if (!texts.length) {
         forget(img);
