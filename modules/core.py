@@ -33,11 +33,12 @@ tc = None
 
 # Extra receivers of every log line (without the time), e.g. a --subs client of live mode.
 log_taps = []
-# Receivers of progress(frac, text): draw_bar, or a --subs client of live mode.
+# Receivers of progress(frac, text, left): draw_bar, or a --subs client of live mode.
 progress_taps = []
 _out_lock = threading.RLock()
 _bar = ""
 _progress_at = 0.0
+_step_began = None
 
 
 def log(*a):
@@ -52,17 +53,32 @@ def log(*a):
 
 
 def progress(frac, text="", force=False):
-    """How far a long step is, frac from 0 to 1, or None once it's over. Throttled unless forced."""
-    global _progress_at
+    """How far a long step is, frac from 0 to 1, or None once it's over. Taps also get the time
+    left in the step, as text, once it can be told. Throttled unless forced."""
+    global _progress_at, _step_began
     now = time.monotonic()
+    if frac is None:
+        _step_began = None
+    elif _step_began is None:
+        _step_began = now
     if not force and frac is not None and frac < 1 and now - _progress_at < 0.2:
         return
     _progress_at = now
+    left = remaining(_step_began, frac) if frac else None
     for tap in list(progress_taps):
-        tap(frac, text)
+        tap(frac, text, left)
 
 
-def draw_bar(frac, text=""):
+def remaining(began, frac):
+    """The time left at the pace since began (a time.monotonic()) to get to frac, as text; None
+    while it's too early to tell."""
+    spent = time.monotonic() - began
+    if spent < 3 or frac < 0.01:
+        return None
+    return clock(spent / min(frac, 1) * (1 - min(frac, 1)))
+
+
+def draw_bar(frac, text="", left=None):
     """A progress tap: a bar on the terminal's last line, under the log, gone when frac is None."""
     global _bar
     if not sys.stdout.isatty():
@@ -71,7 +87,8 @@ def draw_bar(frac, text=""):
         bar = ""
         if frac is not None:
             n = round(max(0.0, min(frac, 1.0)) * 20)
-            bar = f"{'█' * n}{'░' * (20 - n)} {frac:4.0%}{f' ({text})' if text else ''}"
+            bar = f"{'█' * n}{'░' * (20 - n)} {frac:4.0%}"
+            bar += f"{f', {left} left' if left else ''}{f' ({text})' if text else ''}"
             bar = bar[:shutil.get_terminal_size().columns - 1]
         if bar != _bar:
             sys.stdout.write(f"\r\033[K{bar}")

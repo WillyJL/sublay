@@ -7,7 +7,7 @@ POST /image/translate   image bytes -> {png, w, h, blocks}; ?inpaint= auto|fill|
 POST /image/show        image bytes -> opens a result window, over ?x=&y=&w=&h= if given;
                         ?title=, ?inpaint=
 POST /subs/run          a --subs job as JSON -> JSON lines: {log} and {progress: [fraction or
-                        null when a step ends, text]}…, then {done, error}
+                        null when a step ends, text, time left or null]}…, then {done, error}
 
 Errors are JSON {error} with a 4xx/5xx status. Only the CLI (no Origin) and the browser extension
 (moz-extension:// Origin, /status and /image/* only) are let in."""

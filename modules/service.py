@@ -54,8 +54,8 @@ class Job:
     def say(self, line):
         self.out.put({"log": line})
 
-    def progress(self, frac, text):
-        self.out.put({"progress": [frac, text]})
+    def progress(self, frac, text, left):
+        self.out.put({"progress": [frac, text, left]})
 
     def finish(self, error=None):
         self.out.put({"done": True, "error": error})

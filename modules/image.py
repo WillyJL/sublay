@@ -111,10 +111,12 @@ class Progress:
     def __init__(self):
         self.lock = threading.Lock()
         self.stage, self.done, self.total = None, 0, 1
+        self.began = None
 
     def start(self, stage, total=1):
         with self.lock:
             self.stage, self.done, self.total = stage, 0, max(total, 1)
+            self.began = self.began or time.monotonic()
 
     def step(self, n=1):
         with self.lock:
@@ -133,7 +135,9 @@ class Progress:
                 if stage == self.stage:
                     break
                 before += share
-            return f"{before + share * self.done // self.total}% ({self.stage})"
+            pct = before + share * self.done // self.total
+            left = core.remaining(self.began, pct / 100)
+            return f"{pct}%{f', {left} left' if left else ''} ({self.stage})"
 
 
 @dataclass
