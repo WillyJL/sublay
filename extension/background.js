@@ -4,6 +4,7 @@
 
 const DEFAULT_PORT = 8738;
 const MENU = "sublay";
+const WINDOW = "sublay-window";
 const TITLES = {
   none: "Translate image",
   busy: "Translating image…",
@@ -12,6 +13,7 @@ const TITLES = {
 };
 
 browser.menus.create({ id: MENU, title: TITLES.none, contexts: ["image"] });
+browser.menus.create({ id: WINDOW, title: "Translate image in a window", contexts: ["image"] });
 
 let shown = 0;
 
@@ -35,12 +37,21 @@ browser.menus.onHidden.addListener(() => {
 });
 
 browser.menus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== MENU || !tab) return;
+  if (!tab) return;
+  if (info.menuItemId === MENU) await translateInPage(info, tab);
+  else if (info.menuItemId === WINDOW) await translateInWindow(info, tab);
+});
+
+const inject = (info, tab) => browser.tabs.executeScript(tab.id, {
+  file: "content.js", frameId: info.frameId, matchAboutBlank: true, runAt: "document_start",
+});
+
+const port = async () => (await browser.storage.local.get("port")).port || DEFAULT_PORT;
+
+async function translateInPage(info, tab) {
   const send = (msg) => browser.tabs.sendMessage(tab.id, msg, { frameId: info.frameId });
   try {
-    await browser.tabs.executeScript(tab.id, {
-      file: "content.js", frameId: info.frameId, matchAboutBlank: true, runAt: "document_start",
-    });
+    await inject(info, tab);
     const start = await send({ type: "start", target: info.targetElementId });
     if (!start) return;
     try {
@@ -54,7 +65,51 @@ browser.menus.onClicked.addListener(async (info, tab) => {
     // Pages extensions can't touch (about:, the add-on store, reader view), or the tab went away.
     console.error("sublay:", e);
   }
-});
+}
+
+// Has sublay open the image in one of its result windows, translating there; only failures
+// show in the page.
+async function translateInWindow(info, tab) {
+  const send = (msg) => browser.tabs.sendMessage(tab.id, msg, { frameId: info.frameId });
+  try {
+    await inject(info, tab);
+  } catch (e) {
+    console.error("sublay:", e);
+    return;
+  }
+  try {
+    const data = (await fetchImage(info.srcUrl)) || (await send({ type: "data", target: info.targetElementId }));
+    const p = await port();
+    const title = encodeURIComponent(imageName(info.srcUrl) || tab.title || "image");
+    let r;
+    try {
+      r = await fetch(`http://127.0.0.1:${p}/image/show?title=${title}`, {
+        method: "POST", body: data, headers: { "Content-Type": "application/octet-stream" },
+      });
+    } catch {
+      throw new Error(`sublay isn't running in live mode on port ${p}`);
+    }
+    if (!r.ok) {
+      let body = {};
+      try {
+        body = await r.json();
+      } catch {}
+      throw new Error(body.error || `sublay answered ${r.status}`);
+    }
+  } catch (e) {
+    await send({ type: "toast", target: info.targetElementId, text: e.message }).catch(() => {});
+  }
+}
+
+function imageName(src) {
+  try {
+    const url = new URL(src);
+    if (url.protocol === "data:" || url.protocol === "blob:") return null;
+    return decodeURIComponent(url.pathname.split("/").pop()) || url.hostname;
+  } catch {
+    return null;
+  }
+}
 
 async function fetchImage(src) {
   if (!src || src.startsWith("blob:")) return null;
@@ -68,14 +123,14 @@ async function fetchImage(src) {
 
 // The translation, while onProgress(text) gets how far it is ("52% (translating boxes)").
 async function translate(data, onProgress) {
-  const { port = DEFAULT_PORT } = await browser.storage.local.get("port");
+  const p = await port();
   let r;
   try {
-    r = await fetch(`http://127.0.0.1:${port}/image/translate?progress=1`, {
+    r = await fetch(`http://127.0.0.1:${p}/image/translate?progress=1`, {
       method: "POST", body: data, headers: { "Content-Type": "application/octet-stream" },
     });
   } catch {
-    throw new Error(`sublay isn't running in live mode on port ${port}`);
+    throw new Error(`sublay isn't running in live mode on port ${p}`);
   }
   if (!r.ok || !r.headers.get("Content-Type")?.includes("ndjson")) {
     // Errors, and a sublay from before progress, answer with one JSON object.

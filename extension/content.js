@@ -208,6 +208,17 @@ if (!globalThis.sublayLoaded) {
       return { key, src };
     }
 
+    if (msg.type === "data") {
+      const img = target(msg.target);
+      if (!img) throw new Error("only <img> images can be translated");
+      return read(img, img.currentSrc || img.src);
+    }
+
+    if (msg.type === "toast") {
+      toast(target(msg.target), msg.text);
+      return null;
+    }
+
     const img = keys.get(msg.key);
     const e = img && entries.get(img);
     if (!e) throw new Error("the image is gone");
