@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,6 +74,8 @@ class Collector(core.Sink):
         self.duration, self.translating = duration, translating
         self.heard = self.translated = 0.0
         self.transcribed = False
+        # Seconds expected after this step, given how far it is.
+        self.after = lambda frac: 0
 
     def timing(self, uid, start, end, pieces):
         with self.lock:
@@ -100,9 +103,8 @@ class Collector(core.Sink):
         if self.translating:
             # Translating ends the step, so it's never shown done.
             text += f", translating {core.clock(self.translated)}"
-        done = self.translated if self.translating else self.heard
-        core.progress(min(done / self.duration, 1), f"{text}, total {core.clock(self.duration)}",
-                      force)
+        frac = min((self.translated if self.translating else self.heard) / self.duration, 1)
+        core.progress(frac, f"{text}, total {core.clock(self.duration)}", force, self.after(frac))
 
     def drop(self, uid):
         with self.lock:
@@ -627,6 +629,11 @@ def _runaway(out, first):
     return len(words) >= 16 and len(set(words)) * 4 < len(words)
 
 
+# How much longer a line takes to translate in the second pass than in the first (the lookahead
+# lengthens the prompt).
+REFINE_COST = 1.3
+
+
 def refine(translator, lines, cfg):
     """Second pass: retranslate every line knowing what comes after it, not just before. The
     context is the first-pass translations, so one bad retranslation can't spread."""
@@ -634,6 +641,7 @@ def refine(translator, lines, cfg):
     todo = [l for l in lines if l.src and l.lang not in translator.skip]
     history = []
     log(f"second pass: retranslating {len(todo)} lines with {n_after} lines of lookahead")
+    began = time.monotonic()
     for i, line in enumerate(todo):
         _check()
         core.progress(i / len(todo), f"second pass, line {i + 1} of {len(todo)}")
@@ -653,6 +661,9 @@ def refine(translator, lines, cfg):
         if first or line.tr:
             history.append((None, line.src, first or line.tr))
     core.progress(None)
+    if todo and translator.final_n:
+        core.dlog(f"second pass {(time.monotonic() - began) / len(todo):.2f}s a line, "
+                  f"first pass {translator.final_secs / translator.final_n:.2f}s")
 
 
 def _lang(code):
@@ -726,6 +737,20 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
     sink = Collector(duration(info), translating)
     pipeline = core.Pipeline(cfg, sink, live=False, engine=engine)
     running.append(pipeline)
+    tr = pipeline.translator
+    refining = translating and s["second_pass"]
+    if refining and (tr.m["style"] == "vntl" or not tr.m.get("system")):
+        log("second pass skipped: the translator has no system prompt to put lookahead in")
+        refining = False
+    if refining:
+        # Every line again, at the first pass's pace per translation (lines that were joined
+        # were translated more than once there), the lines heard so far extrapolated over the file.
+        def second_pass(frac):
+            if not (sink.heard and tr.final_n):
+                return 0
+            lines = sum(1 for l in sink.lines.values() if l.src) * sink.duration / sink.heard
+            return tr.final_secs / tr.final_n * lines * REFINE_COST
+        sink.after = second_pass
     try:
         _check()
         pipeline.start()
@@ -733,11 +758,8 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
         core.progress(None)
         _check()
         lines = sorted((l for l in sink.lines.values() if l.src), key=lambda l: l.start)
-        if translating and s["second_pass"] and lines:
-            if pipeline.translator.m["style"] == "vntl" or not pipeline.translator.m.get("system"):
-                log("second pass skipped: the translator has no system prompt to put lookahead in")
-            else:
-                refine(pipeline.translator, lines, cfg)
+        if refining and lines:
+            refine(tr, lines, cfg)
     finally:
         pipeline.stop()
     _check()

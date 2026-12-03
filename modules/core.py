@@ -52,9 +52,10 @@ def log(*a):
         tap(" ".join(map(str, a)))
 
 
-def progress(frac, text="", force=False):
+def progress(frac, text="", force=False, after=0):
     """How far a long step is, frac from 0 to 1, or None once it's over. Taps also get the time
-    left in the step, as text, once it can be told. Throttled unless forced."""
+    left, as text, once it can be told: in the step, plus after (seconds) expected for what
+    follows it. Throttled unless forced."""
     global _progress_at, _step_began
     now = time.monotonic()
     if frac is None:
@@ -65,17 +66,18 @@ def progress(frac, text="", force=False):
         return
     _progress_at = now
     left = remaining(_step_began, frac) if frac else None
+    left = None if left is None else clock(left + after)
     for tap in list(progress_taps):
         tap(frac, text, left)
 
 
 def remaining(began, frac):
-    """The time left at the pace since began (a time.monotonic()) to get to frac, as text; None
-    while it's too early to tell."""
+    """The seconds left at the pace since began (a time.monotonic()) to get to frac; None while
+    it's too early to tell."""
     spent = time.monotonic() - began
     if spent < 3 or frac < 0.01:
         return None
-    return clock(spent / min(frac, 1) * (1 - min(frac, 1)))
+    return spent / min(frac, 1) * (1 - min(frac, 1))
 
 
 def draw_bar(frac, text="", left=None):
@@ -849,6 +851,8 @@ class Translator(threading.Thread):
         self.busy = False
         self.done_uids = set()
         self.dropped = set()
+        # Time spent translating final lines, and how many: the pace a second pass can expect.
+        self.final_secs, self.final_n = 0.0, 0
         self.stopped = False
         self.on_final_translation = lambda uid, text, out: None
 
@@ -926,11 +930,15 @@ class Translator(threading.Thread):
         if not is_final:
             self.last_partial_text = text
         abort = None if is_final else (lambda: bool(self.finals))
+        began = time.monotonic()
         try:
             out = self._translate(text, abort)
         except OSError as e:
             log("translation failed:", e)
             return
+        if is_final:
+            self.final_secs += time.monotonic() - began
+            self.final_n += 1
         if out is None or uid in self.dropped:
             return
         if not is_final:

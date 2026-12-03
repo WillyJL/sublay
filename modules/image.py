@@ -137,6 +137,7 @@ class Progress:
                 before += share
             pct = before + share * self.done // self.total
             left = core.remaining(self.began, pct / 100)
+            left = None if left is None else core.clock(left)
             return f"{pct}%{f', {left} left' if left else ''} ({self.stage})"
 
 
