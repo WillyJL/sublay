@@ -459,6 +459,14 @@ def _collapse(s, n):
     return re.sub(r"(.{1,8}?)\1{%d,}" % n, lambda m: m.group(1) * n, s) if n else s
 
 
+def bad_translation(src, out):
+    """Whether out isn't a translation of src: the model running on or answering as a chatbot
+    (far longer than the line), or only symbols (markdown ** copied from its own context)."""
+    if len(out) > 4 * len(src) + 60:
+        return True
+    return not re.search(r"[^\W_]", out) and len(re.findall(r"[^\W_]", src)) >= 2
+
+
 def _norm(s):
     return re.sub(r"[\W_]+", "", s).lower()
 
@@ -737,7 +745,9 @@ class Transcriber(threading.Thread):
             return "", "", None
         if cut:
             dlog(f"{self.tag}stt cut off, keeping partial: {r.text!r}")
-        text = _collapse(r.text.strip(), self.max_repeats)
+        # Qwen3-ASR can write out its own special tokens (<|endoftext|><|im_start|>), and
+        # what follows them isn't speech; the translator would read them as the end of its chat.
+        text = _collapse(r.text.split("<|")[0].strip(), self.max_repeats)
         if text in self.drop or (self.drop_re and self.drop_re.fullmatch(text)):
             text = ""
         # Word timings no longer line up with the text once it's cut short or collapsed.
@@ -933,6 +943,13 @@ class Translator(threading.Thread):
         began = time.monotonic()
         try:
             out = self._translate(text, abort)
+            if is_final and bad_translation(text, out):
+                # Kept, it would be in the context of the lines after, which then go the same way.
+                dlog(f"bad translation of {text!r}, retrying without context: {out[:80]!r}")
+                out = self._translate(text, None, [])
+                if bad_translation(text, out):
+                    dlog(f"no usable translation of {text!r}: {out[:80]!r}")
+                    out = ""
         except OSError as e:
             log("translation failed:", e)
             return
@@ -963,12 +980,14 @@ class Translator(threading.Thread):
         return bare[:1].upper() + bare[1:] if bare else en
     NOTE = re.compile(r"\s*\*?[(（\[［][^()（）\[\]［］]*[)）\]］]\*?")
     STARRED = re.compile(r"\*([^*]+)\*([.,!?…~]*)")
+    BOLD = re.compile(r"\*\*([^*]*)(?:\*\*|$)")
     # Turn up in sentences but not in a sound or action (*knock knock*, *sighs*).
     SENTENCE_WORDS = set("""i i'm i'll me my you you're you'll your it it's is are was be the a an
         to of in on at for with and but so that this what how just don't can't let's we he she""".split())
 
     def _clean(self, out):
-        out = out.strip()
+        # Markdown bold isn't a sound; once in the context, the model wraps every line in it.
+        out = self.BOLD.sub(r"\1", out.strip()).strip()
         if self.strip_notes:
             out = self.NOTE.sub("", out).strip()
         if self.strip_quotes and len(out) > 1:

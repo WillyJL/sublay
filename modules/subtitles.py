@@ -652,7 +652,7 @@ def refine(translator, lines, cfg):
             log("translation failed:", e)
             continue
         first = line.tr
-        if out and _runaway(out, first):
+        if out and (_runaway(out, first) or core.bad_translation(line.src, out)):
             core.dlog(f"refined {first!r} ran away, kept: {out[:80]!r}…")
         elif out:
             if out != first:
