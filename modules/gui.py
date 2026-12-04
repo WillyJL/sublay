@@ -515,7 +515,9 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.split_action.setChecked(st["split"])
         if a := self.profile_actions.get(st["home"]):
             a.setChecked(True)
-        if st["state"] == "loading":
+        # Models still loaded with nothing chosen and no job: about to unload, not a job's models.
+        unloading = st["state"] == "on" and st["home"] is None and not st["busy"]
+        if st["state"] == "loading" or unloading:
             self.pulse_look = ("job" if st["job"] is not None else "off" if st["home"] is None
                                else "paused" if st["paused"] else "on")
             if self.pulse_look not in self.pulse_frames:
@@ -523,7 +525,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
                     _icon(self.pulse_look, 0.75 + 0.25 * math.cos(2 * math.pi * i / 12)) for i in range(12)]
             if not self.pulse.isActive():
                 self.pulse.start()
-            tip = f"sublay: loading {profile_name(st['loading'] if st['loading'] is not None else st['home'])}…"
+            target = st["loading"] if st["loading"] is not None else st["home"]
+            tip = "sublay: unloading…" if target is None else f"sublay: loading {profile_name(target)}…"
         else:
             self.pulse.stop()
             if st["state"] == "off":
