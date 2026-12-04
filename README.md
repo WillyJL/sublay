@@ -51,12 +51,12 @@ icon. `-p` or any model option on the command line loads that setup at startup, 
 The icon is grey with nothing loaded, pulses in the colour it is changing to while loading or
 unloading, is yellow while listening, dimmed with a pause mark while paused, and blue while
 `--subs` jobs run. Left-clicking it pauses or resumes listening, or, with nothing loaded, loads
-the profile last picked without listening yet (remembered in `~/.config/sublay/state.toml`). The menu also has *Translate clipboard
-image*, *Translate region…*, *Active* (unchecking it unloads the profile, checking it loads
-the last one, like clicking the icon), *Pause listening* (stops capturing audio altogether), *Reset
-listening* (starts over as if just launched: the line being heard, the VAD's state and the
-translation context are forgotten) and *Split channels* (like `--split`; kept when switching
-profiles).
+the profile last picked without listening yet (remembered in `~/.config/sublay/state.toml`).
+The menu also has *Translate clipboard image*, *Translate region…*, *Active* (unchecking it
+unloads the profile, checking it loads the last one, like clicking the icon), *Pause listening*
+(stops capturing audio altogether), *Reset listening* (starts over as if just launched: the line
+being heard, the VAD's state and the translation context are forgotten) and *Split channels*
+(like `--split`; kept when switching profiles).
 
 `--subs` hands its job to a running live mode instead of loading the models a second time. Live
 mode queues it, loads the profile and models it asks for (pausing listening meanwhile), and
@@ -88,7 +88,9 @@ as-is. Videos under 540 lines are upscaled to 540 first so the subtitles stay le
 Defaults are under `[subtitles]` in `config.toml`.
 
 Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in
-`profiles/` override just the parts that differ;
+`profiles/` override just the parts that differ. A profile can build on another with a top-level
+`extends = "NAME"`: it's merged over that profile (which can extend another in turn) the same
+way, so tables merge and other values, lists included, replace.
 `./sublay.py -p NAME --fetch` fetches a profile's models.
 
 ### Text in images

@@ -20,12 +20,30 @@ def load(profile=None):
     """config.toml, with profiles/<profile>.toml merged over it (tables merge, other values replace)."""
     cfg = tomllib.loads((ROOT / "config.toml").read_text())
     if profile:
-        path = PROFILES / f"{profile}.toml"
-        if not path.is_file():
-            have = ", ".join(sorted(p.stem for p in PROFILES.glob("*.toml"))) or "none"
-            raise SystemExit(f"no profile {path}; available: {have}")
-        _merge(cfg, tomllib.loads(path.read_text()))
+        _merge(cfg, _profile(profile))
     return cfg
+
+
+def _profile(name, chain=()):
+    """A profile's settings, merged over those of the profile it extends (extends = "NAME"),
+    and so on up."""
+    path = PROFILES / f"{name}.toml"
+    if not path.is_file():
+        have = ", ".join(profiles()) or "none"
+        raise SystemExit(f"no profile {path}" + (f" (extended by {chain[-1]})" if chain else "")
+                         + f"; available: {have}")
+    if name in chain:
+        raise SystemExit(f"profiles extend each other in a loop: {' -> '.join((*chain, name))}")
+    try:
+        data = tomllib.loads(path.read_text())
+    except tomllib.TOMLDecodeError as e:
+        raise SystemExit(f"{path}: {e}") from None
+    base = data.pop("extends", None)
+    if base is None:
+        return data
+    if not isinstance(base, str) or not base:
+        raise SystemExit(f"{path}: extends must be a profile name")
+    return _merge(_profile(base, (*chain, name)), data)
 
 
 def profiles():
