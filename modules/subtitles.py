@@ -66,7 +66,9 @@ class Cue:
 
 class Collector(core.Sink):
     """Keeps the lines, reporting progress through duration (seconds, or None if unknown) as
-    they're heard and, if translating, translated."""
+    they're heard and, if translating, translated. With later set, progress is of the whole
+    job: later() estimates the seconds still to come after this step, which gets its share of
+    the bar by how long it's taking."""
 
     def __init__(self, duration=None, translating=False):
         self.lines = {}
@@ -74,8 +76,10 @@ class Collector(core.Sink):
         self.duration, self.translating = duration, translating
         self.heard = self.translated = 0.0
         self.transcribed = False
-        # Seconds expected after this step, given how far it is.
-        self.after = lambda frac: 0
+        self.later = lambda: 0
+        self.began = None
+        # The share of the bar reported so far, which only grows.
+        self.overall = 0.0
 
     def timing(self, uid, start, end, pieces):
         with self.lock:
@@ -104,7 +108,15 @@ class Collector(core.Sink):
             # Translating ends the step, so it's never shown done.
             text += f", translating {core.clock(self.translated)}"
         frac = min((self.translated if self.translating else self.heard) / self.duration, 1)
-        core.progress(frac, f"{text}, total {core.clock(self.duration)}", force, self.after(frac))
+        now = time.monotonic()
+        self.began = self.began or now
+        if frac:
+            # This step's whole time, at its pace so far, against that plus what comes later.
+            step = (now - self.began) / frac
+            later = self.later()
+            frac *= step / (step + later) if step + later else 1
+        self.overall = max(self.overall, frac)
+        core.progress(self.overall, f"{text}, total {core.clock(self.duration)}", force)
 
     def drop(self, uid):
         with self.lock:
@@ -634,9 +646,10 @@ def _runaway(out, first):
 REFINE_COST = 1.3
 
 
-def refine(translator, lines, cfg):
+def refine(translator, lines, cfg, base=0.0):
     """Second pass: retranslate every line knowing what comes after it, not just before. The
-    context is the first-pass translations, so one bad retranslation can't spread."""
+    context is the first-pass translations, so one bad retranslation can't spread. Progress
+    goes on from base, the share of the bar the first pass took."""
     n_after, n_before = cfg["subtitles"]["context_after"], cfg["translate"]["context_lines"]
     todo = [l for l in lines if l.src and l.lang not in translator.skip]
     history = []
@@ -644,7 +657,7 @@ def refine(translator, lines, cfg):
     began = time.monotonic()
     for i, line in enumerate(todo):
         _check()
-        core.progress(i / len(todo), f"second pass, line {i + 1} of {len(todo)}")
+        core.progress(base + (1 - base) * i / len(todo), f"second pass, line {i + 1} of {len(todo)}")
         after = [l.src for l in todo[i + 1:i + 1 + n_after]]
         try:
             out = translator.translate(line.src, history[-n_before:] if n_before else [], after)
@@ -745,21 +758,22 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
     if refining:
         # Every line again, at the first pass's pace per translation (lines that were joined
         # were translated more than once there), the lines heard so far extrapolated over the file.
-        def second_pass(frac):
+        def second_pass():
             if not (sink.heard and tr.final_n):
                 return 0
             lines = sum(1 for l in sink.lines.values() if l.src) * sink.duration / sink.heard
             return tr.final_secs / tr.final_n * lines * REFINE_COST
-        sink.after = second_pass
+        sink.later = second_pass
     try:
         _check()
         pipeline.start()
         pipeline.wait(sink.done_transcribing)
-        core.progress(None)
         _check()
         lines = sorted((l for l in sink.lines.values() if l.src), key=lambda l: l.start)
         if refining and lines:
-            refine(tr, lines, cfg)
+            # One bar for both passes, so no break between them.
+            refine(tr, lines, cfg, sink.overall)
+        core.progress(None)
     finally:
         pipeline.stop()
     _check()

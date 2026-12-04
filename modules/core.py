@@ -52,10 +52,9 @@ def log(*a):
         tap(" ".join(map(str, a)))
 
 
-def progress(frac, text="", force=False, after=0):
+def progress(frac, text="", force=False):
     """How far a long step is, frac from 0 to 1, or None once it's over. Taps also get the time
-    left, as text, once it can be told: in the step, plus after (seconds) expected for what
-    follows it. Throttled unless forced."""
+    left in the step, as text, once it can be told. Throttled unless forced."""
     global _progress_at, _step_began
     now = time.monotonic()
     if frac is None:
@@ -66,7 +65,7 @@ def progress(frac, text="", force=False, after=0):
         return
     _progress_at = now
     left = remaining(_step_began, frac) if frac else None
-    left = None if left is None else clock(left + after)
+    left = None if left is None else clock(left)
     for tap in list(progress_taps):
         tap(frac, text, left)
 
