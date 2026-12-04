@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import core
+from . import config, core
 from .core import _wide, log
 
 TRACKS = ("translation", "combined", "source")
@@ -340,9 +340,14 @@ def _run(cmd, capture_output=False, text=False, timeout=None):
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
-def _ffmpeg(cmd, duration, what):
+def _span(lo, hi):
+    """Reports a step's progress (frac, text) as its part of the job's bar, from lo to hi."""
+    return lambda frac, text: core.progress(lo + (hi - lo) * frac, text)
+
+
+def _ffmpeg(cmd, duration, what, report=core.progress):
     """Runs an ffmpeg command, reporting its progress through duration (seconds, or None if
-    unknown); returns its exit code. A cancelled job kills it."""
+    unknown) to report(frac, text); returns its exit code. A cancelled job kills it."""
     _check()
     cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as p:
@@ -352,10 +357,9 @@ def _ffmpeg(cmd, duration, what):
                 key, _, value = line.strip().partition("=")
                 if key == "out_time_us" and value.isdigit() and duration:
                     at = min(int(value) / 1e6, duration)
-                    core.progress(at / duration, f"{what} {core.clock(at)}, total {core.clock(duration)}")
+                    report(at / duration, f"{what} {core.clock(at)}, total {core.clock(duration)}")
         finally:
             _procs.discard(p)
-            core.progress(None)
     _check()
     return p.returncode
 
@@ -556,7 +560,7 @@ def _search(refs, enc, quality, target, tmp):
     return lo, scores.get(lo) or score(lo)
 
 
-def burn(cfg, media, ass, out, info):
+def burn(cfg, media, ass, out, info, report=core.progress):
     b = cfg["subtitles"]["burn"]
     v = video_stream(info)
     codec, pix = v["codec_name"], v.get("pix_fmt", "yuv420p")
@@ -601,7 +605,7 @@ def burn(cfg, media, ass, out, info):
             log(f"burning in with {where} at {how}")
             cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *pre, "-i", str(media), *maps,
                    "-vf", f"{vf}{suffix}", *args, *rc, *tail]
-            if _ffmpeg(cmd, duration(info), "burning") == 0:
+            if _ffmpeg(cmd, duration(info), "burning", report) == 0:
                 new = video_bitrate(probe(out), video_stream(probe(out)))
                 log(f"video at {new // 1000} kb/s, source {rate // 1000} kb/s")
                 return
@@ -610,7 +614,7 @@ def burn(cfg, media, ass, out, info):
     raise SystemExit("ffmpeg failed to burn in subtitles")
 
 
-def embed(cfg, media, files, out, info, codec, langs):
+def embed(cfg, media, files, out, info, codec, langs, report=core.progress):
     n_sub = sum(s["codec_type"] == "subtitle" for s in info["streams"])
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(media)]
     for path in files.values():
@@ -628,7 +632,7 @@ def embed(cfg, media, files, out, info, codec, langs):
                 f"-metadata:s:s:{idx}", f"title={title}", f"-metadata:s:s:{idx}", f"handler_name={title}",
                 f"-disposition:s:{idx}", "default" if i == 0 else "0"]
     cmd.append(str(out))
-    if _ffmpeg(cmd, duration(info), "embedding"):
+    if _ffmpeg(cmd, duration(info), "embedding", report):
         raise SystemExit("ffmpeg failed to embed subtitles")
 
 
@@ -644,12 +648,14 @@ def _runaway(out, first):
 # How much longer a line takes to translate in the second pass than in the first (the lookahead
 # lengthens the prompt).
 REFINE_COST = 1.3
+# Seconds per second of media that embedding and burning take, until a run of them is timed.
+OUTPUT_PACE = {"embed": 0.01, "burn": 0.5}
 
 
-def refine(translator, lines, cfg, base=0.0):
+def refine(translator, lines, cfg, report=core.progress):
     """Second pass: retranslate every line knowing what comes after it, not just before. The
-    context is the first-pass translations, so one bad retranslation can't spread. Progress
-    goes on from base, the share of the bar the first pass took."""
+    context is the first-pass translations, so one bad retranslation can't spread. Progress goes
+    to report(frac, text)."""
     n_after, n_before = cfg["subtitles"]["context_after"], cfg["translate"]["context_lines"]
     todo = [l for l in lines if l.src and l.lang not in translator.skip]
     history = []
@@ -657,7 +663,7 @@ def refine(translator, lines, cfg, base=0.0):
     began = time.monotonic()
     for i, line in enumerate(todo):
         _check()
-        core.progress(base + (1 - base) * i / len(todo), f"second pass, line {i + 1} of {len(todo)}")
+        report(i / len(todo), f"second pass, line {i + 1} of {len(todo)}")
         after = [l.src for l in todo[i + 1:i + 1 + n_after]]
         try:
             out = translator.translate(line.src, history[-n_before:] if n_before else [], after)
@@ -673,7 +679,6 @@ def refine(translator, lines, cfg, base=0.0):
             line.tr = out
         if first or line.tr:
             history.append((None, line.src, first or line.tr))
-    core.progress(None)
     if todo and translator.final_n:
         core.dlog(f"second pass {(time.monotonic() - began) / len(todo):.2f}s a line, "
                   f"first pass {translator.final_secs / translator.final_n:.2f}s")
@@ -755,25 +760,31 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
     if refining and (tr.m["style"] == "vntl" or not tr.m.get("system")):
         log("second pass skipped: the translator has no system prompt to put lookahead in")
         refining = False
-    if refining:
-        # Every line again, at the first pass's pace per translation (lines that were joined
-        # were translated more than once there), the lines heard so far extrapolated over the file.
-        def second_pass():
-            if not (sink.heard and tr.final_n):
-                return 0
-            lines = sum(1 for l in sink.lines.values() if l.src) * sink.duration / sink.heard
-            return tr.final_secs / tr.final_n * lines * REFINE_COST
-        sink.later = second_pass
+
+    # Every line again, at the first pass's pace per translation (lines that were joined were
+    # translated more than once there), the lines heard so far extrapolated over the file.
+    def second_pass():
+        if not (refining and sink.heard and tr.final_n):
+            return 0
+        lines = sum(1 for l in sink.lines.values() if l.src) * sink.duration / sink.heard
+        return tr.final_secs / tr.final_n * lines * REFINE_COST
+
+    dur = duration(info)
+    output_secs = config.pace(mode, OUTPUT_PACE[mode]) * dur if mode != "file" and dur else 0
+    # One bar for the whole job: each step's share is its expected time.
+    sink.later = lambda: second_pass() + output_secs
     try:
         _check()
         pipeline.start()
         pipeline.wait(sink.done_transcribing)
         _check()
         lines = sorted((l for l in sink.lines.values() if l.src), key=lambda l: l.start)
+        at = sink.overall
         if refining and lines:
-            # One bar for both passes, so no break between them.
-            refine(tr, lines, cfg, sink.overall)
-        core.progress(None)
+            later = second_pass()
+            end = at + (1 - at) * later / (later + output_secs) if later + output_secs else 1
+            refine(tr, lines, cfg, _span(at, end))
+            at = end
     finally:
         pipeline.stop()
     _check()
@@ -815,8 +826,12 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
                 write_ass(files[t], cues, t, cfg, size, langs[t][1])
             else:
                 write_srt(files[t], cues, t)
+        began = time.monotonic()
         if mode == "embed":
-            embed(cfg, media, files, out, info, "ass" if styled else UNSTYLED[out.suffix.lower()], langs)
+            embed(cfg, media, files, out, info, "ass" if styled else UNSTYLED[out.suffix.lower()], langs,
+                  _span(at, 1))
         else:
-            burn(cfg, media, files[tracks[0]], out, info)
+            burn(cfg, media, files[tracks[0]], out, info, _span(at, 1))
+        if dur:
+            config.save_pace(mode, (time.monotonic() - began) / dur)
     log(f"wrote {out}")

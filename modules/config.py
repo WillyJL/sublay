@@ -59,19 +59,39 @@ def _state_path():
     return Path(base) / "sublay" / "state.toml"
 
 
+def _state():
+    try:
+        return tomllib.loads(_state_path().read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def _save_state(**values):
+    path = _state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    state = {k: v for k, v in {**_state(), **values}.items() if isinstance(v, (str, int, float))}
+    tmp = path.with_suffix(".tmp")
+    # JSON strings and numbers are valid TOML values.
+    tmp.write_text("".join(f"{k} = {json.dumps(v)}\n" for k, v in state.items()))
+    tmp.replace(path)
+
+
 def last_profile():
     """The profile last loaded by hand in live mode: a name, "" for config.toml alone, or None
     if there is none yet."""
-    try:
-        p = tomllib.loads(_state_path().read_text()).get("profile")
-    except (OSError, tomllib.TOMLDecodeError):
-        return None
+    p = _state().get("profile")
     return p if isinstance(p, str) else None
 
 
 def save_last_profile(name):
-    path = _state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(f"profile = {json.dumps(name or '')}\n")
-    tmp.replace(path)
+    _save_state(profile=name or "")
+
+
+def pace(step, default):
+    """Seconds the last run of step (embed, burn) took per second of media, else default."""
+    v = _state().get(f"{step}_pace")
+    return v if isinstance(v, (int, float)) and v > 0 else default
+
+
+def save_pace(step, value):
+    _save_state(**{f"{step}_pace": value})
