@@ -429,7 +429,7 @@ class Windows(QtCore.QObject):
 
 def _icon(look="on", alpha=1.0):
     """on: yellow; paused: dimmed yellow with a pause mark; job: blue, --subs jobs running (or
-    just ran, see [live] grace_secs); off: grey (alpha fades it, for the pulse while loading)."""
+    just ran, see [live] grace_secs); off: grey. alpha fades it, for the pulse while loading."""
     pm = QtGui.QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QtGui.QPainter(pm)
@@ -464,8 +464,10 @@ class Tray(QtWidgets.QSystemTrayIcon):
     def __init__(self, cfg, windows, svc):
         super().__init__(_icon("off"))
         self.cfg, self.windows, self.svc = cfg, windows, svc
-        # The pulse while loading: frames precomputed, swapped in by a timer.
-        self.pulse_frames = [_icon("off", 0.75 + 0.25 * math.cos(2 * math.pi * i / 12)) for i in range(12)]
+        # The pulse while loading, in the look being loaded: frames made once per look, swapped
+        # in by a timer.
+        self.pulse_frames = {}
+        self.pulse_look = "off"
         self.pulse_i = 0
         self.pulse = QtCore.QTimer(self, interval=120, timeout=self._pulse)
         m = QtWidgets.QMenu()
@@ -514,6 +516,11 @@ class Tray(QtWidgets.QSystemTrayIcon):
         if a := self.profile_actions.get(st["home"]):
             a.setChecked(True)
         if st["state"] == "loading":
+            self.pulse_look = ("job" if st["job"] is not None else "off" if st["home"] is None
+                               else "paused" if st["paused"] else "on")
+            if self.pulse_look not in self.pulse_frames:
+                self.pulse_frames[self.pulse_look] = [
+                    _icon(self.pulse_look, 0.75 + 0.25 * math.cos(2 * math.pi * i / 12)) for i in range(12)]
             if not self.pulse.isActive():
                 self.pulse.start()
             tip = f"sublay: loading {profile_name(st['loading'] if st['loading'] is not None else st['home'])}…"
@@ -539,8 +546,9 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.setToolTip(tip)
 
     def _pulse(self):
-        self.pulse_i = (self.pulse_i + 1) % len(self.pulse_frames)
-        self.setIcon(self.pulse_frames[self.pulse_i])
+        frames = self.pulse_frames[self.pulse_look]
+        self.pulse_i = (self.pulse_i + 1) % len(frames)
+        self.setIcon(frames[self.pulse_i])
 
     def _activated(self, reason):
         if reason != QtWidgets.QSystemTrayIcon.ActivationReason.Trigger:
