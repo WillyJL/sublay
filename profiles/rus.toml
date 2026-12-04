@@ -12,6 +12,18 @@ drop = [
     "Редактор субтитров А.Синецкая",
 ]
 
+[stt.models.whisper]
+language = "ru"
+
+[stt.models.qwen3asr]
+language = "ru"
+
+[stt.models.gigaam]
+# Russian only; best for it. Non-autoregressive, so it doesn't hallucinate on silence/noise.
+file = "models/gigaam-v3-e2e-rnnt-Q8_0.gguf"
+url = "https://huggingface.co/handy-computer/gigaam-v3-e2e-rnnt-gguf/resolve/main/gigaam-v3-e2e-rnnt-Q8_0.gguf"
+language = ""
+
 [lines]
 # Laughter (ха-ха, хех, хи-хи), "(смех)".
 drop_regex = '(?i)[\s.,!?…\-–—()*]*(?:(?:х[аеиоыэ]+х?|смех)[\s.,!?…\-–—()*]*)*'

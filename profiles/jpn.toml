@@ -1,20 +1,20 @@
 #!/usr/bin/env -S sh -c 'exec "$(dirname "$0")/../sublay.py" -p "$(basename "$0" .toml)" "$@"'
 
-[vad]
-gate = true
-
 [stt]
 model = "qwen3asr"
-# Exact-match outputs to discard (whisper hallucinates these on music/silence).
+# Exact-match outputs to discard: STT hallucinations on music/silence.
 drop = [
     "ご視聴ありがとうございました",
     "ご視聴ありがとうございました。",
     "チャンネル登録よろしくお願いします",
     "三井不動産",
-    "三井不動産は?",
+    "三井不動産は？",
 ]
 
 [stt.models.cohere]
+language = "ja"
+
+[stt.models.whisper]
 language = "ja"
 
 [stt.models.qwen3asr]
@@ -27,11 +27,6 @@ short_line_chars = 6
 
 [translate]
 model = "shisa"
-
-[overlay]
-font = "Noto Sans CJK JP"
-
-# Japanese-only translators.
 
 [translate.models.sugoi]
 # Qwen2.5-14B tuned for JA->EN game/VN text.
@@ -55,3 +50,6 @@ file = "models/vntl-llama3-8b-v2-hf-q8_0.gguf"
 url = "https://huggingface.co/lmg-anon/vntl-llama3-8b-v2-gguf/resolve/main/vntl-llama3-8b-v2-hf-q8_0.gguf"
 style = "vntl"
 sampling = { temperature = 0.0 }
+
+[overlay]
+font = "Noto Sans CJK JP"

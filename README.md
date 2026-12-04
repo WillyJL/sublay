@@ -30,13 +30,13 @@ uv sync --python /usr/bin/python3.12
 
 ```sh
 ./sublay.py                            # live mode (same as --live), nothing loaded yet; Ctrl+C to quit
-./sublay.py -p ja                      # live mode with profiles/ja.toml merged over config.toml
-./sublay.py -p ja --translator vntl
+./sublay.py -p jpn                     # live mode with profiles/jpn.toml merged over config.toml
+./sublay.py -p jpn --translator vntl
 ./sublay.py --live-file clip.mkv       # feed a media file instead of system audio
 ./sublay.py --split                    # left and right channels as separate speakers
 ./sublay.py --live-no-partial          # only translate finished lines
 ./sublay.py --debug                    # log partials, drops and join decisions
-./profiles/ja.toml --subs clip.mkv     # same as ./sublay.py -p ja --subs clip.mkv
+./profiles/jpn.toml --subs clip.mkv    # same as ./sublay.py -p jpn --subs clip.mkv
 ```
 
 ### Live mode
@@ -126,7 +126,7 @@ In live mode, the tray menu translates the clipboard image or a region too. Imag
 on a second llama-server slot, so subtitles keep going meanwhile, a little slower.
 
 `--fetch` gets the OCR models and LaMa (for erasing text from busy backgrounds; ~200 MB,
-skipped with `[image] inpaint = "fill"`). Only Japanese is tuned and tested; the `ru` profile
+skipped with `[image] inpaint = "fill"`). Only Japanese is tuned and tested; the `rus` profile
 switches to a Cyrillic recognizer. OCR, erasing and drawing settings are under `[image]`.
 
 ### Browser extension

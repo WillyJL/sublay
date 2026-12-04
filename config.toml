@@ -85,20 +85,6 @@ file = "models/Qwen3-ASR-1.7B-Q8_0.gguf"
 url = "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf"
 language = ""
 
-[stt.models.gigaam]
-# Russian only; best for it. Non-autoregressive, so it doesn't hallucinate on silence/noise.
-file = "models/gigaam-v3-e2e-rnnt-Q8_0.gguf"
-url = "https://huggingface.co/handy-computer/gigaam-v3-e2e-rnnt-gguf/resolve/main/gigaam-v3-e2e-rnnt-Q8_0.gguf"
-language = ""
-
-[stt.models.funasr]
-# Mandarin (+ Chinese dialects/accents, en, ja). Hallucinates whole sentences on silence.
-file = "models/Fun-ASR-Nano-2512-Q8_0.gguf"
-url = "https://huggingface.co/handy-computer/Fun-ASR-Nano-2512-gguf/resolve/main/Fun-ASR-Nano-2512-Q8_0.gguf"
-language = ""
-# Extra transcribe_cpp Session.run() options. ITN adds punctuation and digits.
-run = { itn = "on" }
-
 [stt.models.silero]
 file = "models/silero-vad-v6.2-F32.gguf"
 url = "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/main/silero-vad-v6.2-F32.gguf"

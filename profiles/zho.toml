@@ -1,11 +1,24 @@
 #!/usr/bin/env -S sh -c 'exec "$(dirname "$0")/../sublay.py" -p "$(basename "$0" .toml)" "$@"'
 
-[vad]
-gate = true
-
 [stt]
-# Auto-detects, so English stays English. `--stt funasr` for heavy accents/dialects.
 model = "qwen3asr"
+
+[stt.models.cohere]
+language = "zh"
+
+[stt.models.whisper]
+language = "zh"
+
+[stt.models.qwen3asr]
+language = "zh"
+
+[stt.models.funasr]
+# Mandarin (+ Chinese dialects/accents, en, ja). Hallucinates whole sentences on silence.
+file = "models/Fun-ASR-Nano-2512-Q8_0.gguf"
+url = "https://huggingface.co/handy-computer/Fun-ASR-Nano-2512-gguf/resolve/main/Fun-ASR-Nano-2512-Q8_0.gguf"
+language = ""
+# Extra transcribe_cpp Session.run() options. ITN adds punctuation and digits.
+run = { itn = "on" }
 
 [lines]
 # Laughter (哈哈, 嘿嘿, 呵呵), fillers (嗯, 呃; Qwen3-ASR also emits 嗯。 on silence), "(笑)".
