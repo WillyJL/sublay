@@ -38,17 +38,19 @@ def main():
     live.add_argument("--live-no-partial", action="store_true", help="don't translate in-progress lines")
 
     video = ap.add_argument_group("--video options")
-    video.add_argument("--video-subs", choices=["file", "embed", "burn"],
-                       help="file: write subtitle files next to MEDIA (default); embed: copy MEDIA with "
-                            "subtitle tracks added; burn: re-encode MEDIA's video with subtitles rendered in")
+    video.add_argument("--video-subs", choices=["file", "embed", "burn", "no"],
+                       help="file: write subtitle files (default), next to -o's video if given, else MEDIA; "
+                            "embed: copy MEDIA with subtitle tracks added; burn: re-encode MEDIA's video "
+                            "with subtitles rendered in; no: no subtitles, no transcription")
     shared.add_argument("-o", "--output", "--video-output", "--image-output", metavar="PATH",
-                        help="--video: output path, default MEDIA.LANG.FORMAT, MEDIA.subbed.EXT or "
-                             "MEDIA.burned.EXT; --image: write the translated image here (PNG)")
+                        help="--video: the output video, always a video whatever --video-subs is (default "
+                             "MEDIA.subbed.EXT for embed, MEDIA.burned.EXT for burn, none otherwise), in the "
+                             "container its extension names; --image: write the translated image here (PNG)")
     video.add_argument("--video-subs-track", choices=["translation", "source", "combined", "all"],
                        help="what to write, embed or burn (all: every track, not for burn); default from config, "
                             "else all, or combined for burn")
     video.add_argument("--video-subs-format", choices=["ass", "srt", "vtt"],
-                       help="file format for --video-subs file; default from config, else -o's extension, else ass")
+                       help="file format for --video-subs file; default from config, else ass")
 
     img = ap.add_argument_group("--image options")
     img.add_argument("--image-inpaint", choices=["auto", "fill", "lama"],
@@ -69,6 +71,10 @@ def main():
         ap.error("-o needs --video or --image")
     if args.video_subs_format and args.video_subs not in (None, "file"):
         ap.error("--video-subs-format only applies to --video-subs file")
+    if args.video_subs_track and args.video_subs == "no":
+        ap.error("--video-subs-track doesn't apply to --video-subs no")
+    # Nothing to transcribe or translate: no models, live mode or instance lock needed.
+    copy_only = args.video is not None and args.video_subs == "no"
 
     core.DEBUG = args.debug
     if args.image is not None:
@@ -92,7 +98,7 @@ def main():
         core.load_tc(args.verbose)
         service.run(cfg, home)
         return
-    if args.video is not None:
+    if args.video is not None and not copy_only:
         from modules import control
         if control.live(cfg["live"]["port"]):
             # Live mode runs it on its models, loading this profile for it if need be.
@@ -102,13 +108,14 @@ def main():
                 "profile": args.profile or "",
                 **{k: v for k, v in overrides.items() if not k.startswith("live_")}})
             return
-    lock = core.single_instance()  # held until exit
+    lock = None if copy_only else core.single_instance()  # held until exit
     config.apply(cfg, overrides)
     if args.fetch is not None:
         from modules.fetch import fetch
         fetch(cfg, args.fetch)
         return
-    core.load_tc(args.verbose)
+    if not copy_only:
+        core.load_tc(args.verbose)
     from modules import video
     core.progress_taps.append(core.draw_bar)
     video.run(cfg, args.video_subs or "file", args.video, args.output, args.video_subs_track,

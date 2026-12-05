@@ -16,7 +16,6 @@ from . import config, core
 from .core import _wide, log
 
 TRACKS = ("translation", "combined", "source")
-FORMATS = ("ass", "srt", "vtt")
 
 # ISO 639-1 as the STT reports it -> (ISO 639-2/T for file names and track metadata, name for titles).
 LANGS = {
@@ -32,6 +31,8 @@ LANGS = {
 MATROSKA = {".mkv", ".mka", ".mks", ".mk3d"}
 # Containers whose subtitle codecs can't carry styling, so every track goes in plain.
 UNSTYLED = {".mp4": "mov_text", ".m4v": "mov_text", ".mov": "mov_text", ".webm": "webvtt"}
+# Subtitle codecs that convert to those; image-based ones (PGS, DVD, DVB) don't.
+TEXT_SUBS = {"ass", "ssa", "subrip", "srt", "webvtt", "mov_text", "text", "microdvd", "subviewer"}
 
 SOFTWARE = {
     "h264": ["libx264", "-preset", "medium"],
@@ -614,26 +615,46 @@ def burn(cfg, media, ass, out, info, report=core.progress):
     raise SystemExit("ffmpeg failed to burn in subtitles")
 
 
-def embed(cfg, media, files, out, info, codec, langs, report=core.progress):
-    n_sub = sum(s["codec_type"] == "subtitle" for s in info["streams"])
+def mux(media, out, info, files=None, langs=None, report=core.progress):
+    """Copies media's streams into out, with files ({track: subtitle file}) added as subtitle
+    tracks tagged langs[track] = (code, title). Subtitles out's container can't hold as they
+    are are converted, or dropped if they're images; so are attachments outside Matroska."""
+    files = files or {}
+    suffix = out.suffix.lower()
+    plain = UNSTYLED.get(suffix)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(media)]
     for path in files.values():
         cmd += ["-i", str(path)]
     cmd += ["-map", "0", "-map", "-0:d?"]
+    if suffix not in MATROSKA:
+        cmd += ["-map", "-0:t?"]
+    kept = []
+    for st in info["streams"]:
+        if st["codec_type"] != "subtitle":
+            continue
+        if plain and st.get("codec_name") not in TEXT_SUBS:
+            log(f"dropping subtitle track {st['index']} ({st.get('codec_name')}): {suffix} can't hold it")
+            cmd += ["-map", f"-0:{st['index']}"]
+        else:
+            kept.append(st)
     for i in range(len(files)):
         cmd += ["-map", f"{i + 1}"]
     cmd += ["-c", "copy"]
-    for j in range(n_sub):
-        cmd += [f"-disposition:s:{j}", "-default"]
+    for j, st in enumerate(kept):
+        if plain and st.get("codec_name") != plain:
+            cmd += [f"-c:s:{j}", plain]
+        if files:
+            cmd += [f"-disposition:s:{j}", "-default"]
     for i, track in enumerate(files):
-        idx = n_sub + i
+        idx = len(kept) + i
         code, title = langs[track]
-        cmd += [f"-c:s:{idx}", codec, f"-metadata:s:s:{idx}", f"language={code}",
+        cmd += [f"-c:s:{idx}", plain or "ass", f"-metadata:s:s:{idx}", f"language={code}",
                 f"-metadata:s:s:{idx}", f"title={title}", f"-metadata:s:s:{idx}", f"handler_name={title}",
                 f"-disposition:s:{idx}", "default" if i == 0 else "0"]
     cmd.append(str(out))
-    if _ffmpeg(cmd, duration(info), "embedding", report):
-        raise SystemExit("ffmpeg failed to embed subtitles")
+    if _ffmpeg(cmd, duration(info), "embedding" if files else "copying", report):
+        out.unlink(missing_ok=True)
+        raise SystemExit(f"ffmpeg failed to write {out}")
 
 
 def _runaway(out, first):
@@ -719,37 +740,38 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
         raise SystemExit(f"no such file: {media}")
     s = cfg["video"]
     translating = cfg["translate"]["enabled"]
-    track = track or s["subs_track"] or ("combined" if mode == "burn" else "all")
     info = probe(media)
     v = video_stream(info)
-    if mode == "file":
-        fmt = fmt or s["subs_format"]
-        given = Path(output).suffix.lower().lstrip(".") if output else ""
-        if not fmt:
-            fmt = given if given in FORMATS else "ass"
-        if given and given != fmt:
-            log(f"warning: writing {fmt.upper()} into {output} as asked, despite its extension")
-        out = Path(output) if output else media.with_suffix(f".{fmt}")
-        tracks = TRACKS if track == "all" else (track,)
-        if not translating:
-            tracks = ("source",)
-    elif mode == "embed":
-        out = Path(output) if output else media.with_name(f"{media.stem}.subbed{media.suffix}")
-        suffix = out.suffix.lower()
-        if suffix not in MATROSKA and suffix not in UNSTYLED:
-            raise SystemExit(f"can't embed subtitles in {suffix or 'that'}; use .mkv, .mp4, .mov or .webm")
-        tracks = TRACKS if track == "all" else (track,)
-        if not translating:
-            tracks = ("source",)
-    else:
-        if track == "all":
-            raise SystemExit("--video-subs-track all doesn't work with --video-subs burn")
+    out = Path(output) if output else None
+    if mode == "embed":
+        out = out or media.with_name(f"{media.stem}.subbed{media.suffix}")
+        if out.suffix.lower() not in MATROSKA and out.suffix.lower() not in UNSTYLED:
+            raise SystemExit(f"can't embed subtitles in {out.suffix or 'that'}; use .mkv, .mp4, .mov or .webm")
+    elif mode == "burn":
         if not v:
             raise SystemExit(f"{media} has no video to burn subtitles into")
-        out = Path(output) if output else media.with_name(f"{media.stem}.burned{media.suffix}")
-        tracks = ("source" if not translating else track,)
-    if out.resolve() == media.resolve():
+        out = out or media.with_name(f"{media.stem}.burned{media.suffix}")
+    if out and not out.parent.is_dir():
+        raise SystemExit(f"no such directory: {out.parent}")
+    if out and not out.suffix:
+        raise SystemExit(f"{out} needs an extension, for the container to write")
+    if out and out.resolve() == media.resolve():
         raise SystemExit("output would overwrite the input")
+    if mode == "no":
+        if not out:
+            raise SystemExit("nothing to do: no subtitles and no output video")
+        mux(media, out, info)
+        log(f"wrote {out}")
+        return
+
+    track = track or s["subs_track"] or ("combined" if mode == "burn" else "all")
+    if mode == "burn":
+        if track == "all":
+            raise SystemExit("--video-subs-track all doesn't work with --video-subs burn")
+        tracks = ("source" if not translating else track,)
+    else:
+        tracks = ("source",) if not translating else TRACKS if track == "all" else (track,)
+    fmt = fmt or s["subs_format"] or "ass"
 
     cfg["audio"]["file"] = str(media)
     sink = Collector(duration(info), translating)
@@ -770,7 +792,9 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
         return tr.final_secs / tr.final_n * lines * REFINE_COST
 
     dur = duration(info)
-    output_secs = config.pace(mode, OUTPUT_PACE[mode]) * dur if mode != "file" and dur else 0
+    # Writing a video: burning, or copying the input with or without subtitles added.
+    step = "burn" if mode == "burn" else "embed" if out else None
+    output_secs = config.pace(step, OUTPUT_PACE[step]) * dur if step and dur else 0
     # One bar for the whole job: each step's share is its expected time.
     sink.later = lambda: second_pass() + output_secs
     try:
@@ -799,39 +823,36 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
     size = (v["width"], v["height"]) if v else (1920, 1080)
 
     if mode == "file":
-        # Named like video.eng.ass / video.jpn.ass / video.mul.ass, which media servers
-        # match to the video by language. An output path names the file as-is when there's only one, and
-        # otherwise lends its extension, even if it doesn't match the format.
+        # Named like video.eng.ass / video.jpn.ass / video.mul.ass, which media servers match to
+        # the video by language; after the output video if there is one, else the input.
         if "source" in tracks and "translation" in tracks and src_code == tr_code:
             log(f"source is already {tr_name}, so it's the same as the translation; skipping it")
             tracks = tuple(t for t in tracks if t != "source")
-        base = Path(output).with_suffix("") if output else media.with_suffix("")
-        ext = output and Path(output).suffix or f".{fmt}"
-        files = {t: Path(output) if output and track != "all" else
-                 base.with_name(f"{base.name}.{langs[t][0]}{ext}")
-                 for t in tracks}
-        for t, path in files.items():
+        base = (out or media).with_suffix("")
+        for t in tracks:
+            path = base.with_name(f"{base.name}.{langs[t][0]}.{fmt}")
             if fmt == "ass":
                 write_ass(path, cues, t, cfg, size, langs[t][1])
             else:
                 (write_srt if fmt == "srt" else write_vtt)(path, cues, t)
             log(f"wrote {path}")
-        return
+        if not out:
+            return
     with tempfile.TemporaryDirectory(prefix="sublay-") as tmp:
         styled = mode == "burn" or out.suffix.lower() in MATROSKA
         files = {}
-        for t in tracks:
+        # File mode's video is the input as it is; its subtitles went to files above.
+        for t in tracks if mode != "file" else ():
             files[t] = Path(tmp) / f"{t}.{'ass' if styled else 'srt'}"
             if styled:
                 write_ass(files[t], cues, t, cfg, size, langs[t][1])
             else:
                 write_srt(files[t], cues, t)
         began = time.monotonic()
-        if mode == "embed":
-            embed(cfg, media, files, out, info, "ass" if styled else UNSTYLED[out.suffix.lower()], langs,
-                  _span(at, 1))
-        else:
+        if mode == "burn":
             burn(cfg, media, files[tracks[0]], out, info, _span(at, 1))
+        else:
+            mux(media, out, info, files, langs, _span(at, 1))
         if dur:
-            config.save_pace(mode, (time.monotonic() - began) / dur)
+            config.save_pace(step, (time.monotonic() - began) / dur)
     log(f"wrote {out}")

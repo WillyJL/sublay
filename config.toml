@@ -177,7 +177,7 @@ request = { chat_template_kwargs = { enable_thinking = false } }
 # file/embed, combined for burn. MP4/MOV/WebM subtitles can't be styled, so embedding there
 # adds them plain, combined as two lines.
 subs_track = ""
-# --video-subs file format: "ass" (styled), "srt" or "vtt". "" = from -o's extension, else ass.
+# --video-subs file format: "ass" (styled), "srt" or "vtt". "" = ass.
 subs_format = "vtt"
 # Only used to tag tracks; the translation prompts decide the actual language.
 translation_language = "en"

@@ -65,7 +65,7 @@ already loaded go first, as long as no job for other models was waiting before t
 the last one live mode keeps those models, and listening paused, a while (`[live] grace_secs`)
 in case more come, then goes back to what it had loaded, or to nothing.
 
-### Subtitling files
+### Subtitling videos
 
 These run as fast as the GPU allows, with no overlay (in live mode when that's running, see
 above). After transcribing, every line is retranslated knowing the lines that follow it.
@@ -73,10 +73,19 @@ above). After transcribing, every line is retranslated knowing the lines that fo
 ```sh
 ./sublay.py --video clip.mkv                       # clip.eng.vtt, clip.mul.vtt, clip.jpn.vtt
 ./sublay.py --video clip.mkv --video-subs-track translation --video-subs-format ass  # just clip.eng.ass
-./sublay.py --video clip.mkv -o out.srt            # out.eng.srt, out.mul.srt, out.jpn.srt
+./sublay.py --video clip.mkv -o out.mp4            # out.eng.vtt, out.mul.vtt, out.jpn.vtt and out.mp4
 ./sublay.py --video clip.mkv --video-subs embed    # clip.subbed.mkv, all tracks added
 ./sublay.py --video clip.mp4 --video-subs burn     # clip.burned.mp4 with the combined track
+./sublay.py --video clip.mkv --video-subs no -o clip.mp4  # no subtitles, just clip.mp4
 ```
+
+`-o` is always the output video, whatever `--video-subs` is: subtitle files are named after it
+and it's written too, a copy of the input (`file`, `no`), with subtitle tracks added
+(`embed`) or burned in (`burn`). Without `-o`, `embed` and `burn` write `clip.subbed.mkv` /
+`clip.burned.mkv`, and `file` writes no video. The container is the one `-o`'s extension names:
+streams are copied as they are, except subtitle tracks MP4/MOV/WebM can't hold, which turn
+plain (or are dropped when they're images, like PGS), and attachments outside Matroska. Video
+and audio are never re-encoded for a container (WebM needs VP8/VP9/AV1 and Vorbis/Opus).
 
 `--video-subs-track` picks `translation`, `source`, `combined` (source above translation, styled
 like the overlay) or, except for burning, `all`. By default files and embeds get all of them
