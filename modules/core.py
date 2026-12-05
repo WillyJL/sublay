@@ -836,6 +836,9 @@ class LlamaServer:
 
 
 # Subtitles keep their own llama-server slot, so its prompt cache survives image jobs.
+# List translations (images, chapters) are cut into requests of at most this many source
+# characters, so a page plus the subtitles' prompt fit in the shared context together.
+LIST_CHUNK_CHARS = 600
 SUBTITLE_SLOT = 0
 
 
@@ -1070,6 +1073,136 @@ def chat(port, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=Non
         return out
     finally:
         conn.close()
+
+
+def wants_translation(text, skip):
+    """Only text with letters, and not text already in a skipped language (for English: Latin
+    letters only)."""
+    letters = [c for c in unicodedata.normalize("NFKC", text) if c.isalpha()]
+    if not letters:
+        return False
+    if "en" in skip and all(c.isascii() for c in letters):
+        return False
+    return True
+
+
+class ListTranslator:
+    """Translates short texts (image blocks, chapter titles) as numbered lists, a chunk per
+    request, one by one when a list doesn't come back whole. kind names the model's own prompt
+    keys (KIND_system, KIND_prompt); system is for models with neither."""
+
+    NUMBERED = re.compile(r"^\s*(\d+)\s*[.)．、:：]\s*(.*)$")
+    NUMBERED_START = re.compile(r"^\s*(\d+)\s*[.)．、:：]", re.M)
+    EMPHASIS = re.compile(r"(\*{1,2})([^*\n]+?)\1")
+    NOTE = re.compile(r"\s*[(（\[](?:(?:TL|translator'?s?|translation)\s*)?notes?\b.*$", re.I)
+
+    def __init__(self, cfg, port, kind, system, slot):
+        t = cfg["translate"]
+        self.m = m = t["models"][t["model"]]
+        self.port = port
+        self.slot = slot
+        # For its _clean() and vntl's raw prompt format; never started as a thread.
+        self.tr = Translator(cfg, port, Sink())
+        self.tr.slot = slot
+        # Brackets are part of short texts (【限定】, [第2話], [Part 2]); only explicit notes go.
+        self.tr.strip_notes = False
+        self.context_lines = t["context_lines"]
+        if f"{kind}_prompt" in m:
+            self.fmt, self.system = m[f"{kind}_prompt"], m.get(f"{kind}_system")
+        elif m.get("prompt") and not m.get("system") and not m.get(f"{kind}_system"):
+            # Instruction-in-the-turn models (hymt): their own prompt around the list.
+            self.fmt, self.system = m["prompt"], None
+        else:
+            self.fmt, self.system = "{text}", m.get(f"{kind}_system") or system
+
+    def translate(self, texts, done=lambda n: None, context=""):
+        """Translations of texts, in order ("" where one failed). done(n) is called as the
+        first n come back. context is added to the system prompt, for models that have one."""
+        if self.m["style"] == "vntl":
+            return self._one_by_one(texts, [], done)
+        system = self.system and (f"{self.system}\n\n{context}" if context else self.system)
+        out, history = [], []
+        for chunk in self._chunks(texts):
+            got = self._numbered(chunk, history, system, lambda n: done(len(out) + n))
+            if got is None:
+                dlog(f"numbered list didn't come back whole; {len(chunk)} items one by one")
+                got = self._one_by_one(chunk, history, lambda n: done(len(out) + n), system)
+            history = list(zip(chunk, got))
+            out += got
+            done(len(out))
+        return out
+
+    @staticmethod
+    def _chunks(texts):
+        chunk, n = [], 0
+        for t in texts:
+            if chunk and n + len(t) > LIST_CHUNK_CHARS:
+                yield chunk
+                chunk, n = [], 0
+            chunk.append(t)
+            n += len(t)
+        if chunk:
+            yield chunk
+
+    @staticmethod
+    def _listed(texts):
+        return "\n".join(f"{i}. {t}" for i, t in enumerate(texts, 1))
+
+    def _numbered(self, texts, history, system, done):
+        msgs = [{"role": "system", "content": system}] if system else []
+        if history:
+            msgs += [{"role": "user", "content": self.fmt.format(text=self._listed([s for s, _ in history]))},
+                     {"role": "assistant", "content": self._listed([t for _, t in history])}]
+        msgs.append({"role": "user", "content": self.fmt.format(text=self._listed(texts))})
+        chars = sum(len(t) for t in texts)
+
+        def seen(text):
+            # Item k begun means the ones before it are done.
+            if nums := [int(m[1]) for m in self.NUMBERED_START.finditer(text)]:
+                done(min(max(nums) - 1, len(texts)))
+
+        raw = chat(self.port, self.m, msgs, max_tokens=64 + 4 * chars + 8 * len(texts),
+                   slot=self.slot, timeout=120, on_text=seen)
+        dlog("list translation:\n" + raw)
+        got, last = {}, None
+        for line in raw.strip().splitlines():
+            if m := self.NUMBERED.match(line):
+                last = int(m[1])
+                got[last] = m[2].strip()
+            elif not line.strip():
+                # Whatever follows a blank line is a translator's note, not more of the item.
+                last = None
+            elif last is not None:
+                got[last] += " " + line.strip()
+        if sorted(got) != list(range(1, len(texts) + 1)) or not all(got.values()):
+            return None
+        return [self._clean(got[i]) for i in range(1, len(texts) + 1)]
+
+    def _clean(self, out):
+        # Markdown emphasis means nothing in an image or a title.
+        return self.tr._clean(self.NOTE.sub("", self.EMPHASIS.sub(r"\2", out)))
+
+    def _one_by_one(self, texts, history, done, system=None):
+        out = []
+        history = [(None, s, t) for s, t in history]
+        for text in texts:
+            if self.m["style"] == "vntl":
+                t = self.tr.translate(text, history[-self.context_lines:])
+            else:
+                msgs = [{"role": "system", "content": system}] if system else []
+                for _, s, tr in history[-self.context_lines:]:
+                    msgs += [{"role": "user", "content": self.fmt.format(text=s)},
+                             {"role": "assistant", "content": tr}]
+                msgs.append({"role": "user", "content": self.fmt.format(text=text)})
+                t = self._clean(chat(self.port, self.m, msgs, max_tokens=64 + 4 * len(text),
+                                     stop=["\n\n"], slot=self.slot, timeout=120))
+                # The system prompt asks for a numbered list; a lone item may still get a "1.".
+                if m := self.NUMBERED.match(t):
+                    t = m[2].strip()
+            out.append(t)
+            history.append((None, text, t))
+            done(len(out))
+        return out
 
 
 class NoTranslator:

@@ -34,9 +34,6 @@ LINE_SIZE_RATIO = 1.6
 LINE_OVERLAP = 0.3
 # Furigana: kana whose short side is under this × the text it sits against.
 FURIGANA_RATIO = 0.55
-# Blocks per translation request are capped by source characters, so a page plus the
-# subtitles' prompt fit in the shared context together.
-CHUNK_CHARS = 600
 MIN_FONT_PX = 10
 # Regions thicker than this (pixels) are inpainted scaled down to it.
 INPAINT_THICKNESS = 48
@@ -272,17 +269,6 @@ def _furigana(boxes):
     return out
 
 
-def wants_translation(text, skip):
-    """Only text with letters, and not text already in a skipped language (for English: Latin
-    letters only)."""
-    letters = [c for c in unicodedata.normalize("NFKC", text) if c.isalpha()]
-    if not letters:
-        return False
-    if "en" in skip and all(c.isascii() for c in letters):
-        return False
-    return True
-
-
 def _joins(a, b):
     """Whether lines a and b (same angle and orientation) belong to one block."""
     if max(a.size, b.size) > LINE_SIZE_RATIO * min(a.size, b.size):
@@ -389,29 +375,9 @@ def group(boxes, obstacles=()):
 class ImageTranslator:
     """Translates the blocks of one image at a time on llama-server's image slot."""
 
-    NUMBERED = re.compile(r"^\s*(\d+)\s*[.)．、:：]\s*(.*)$")
-    NUMBERED_START = re.compile(r"^\s*(\d+)\s*[.)．、:：]", re.M)
-    EMPHASIS = re.compile(r"(\*{1,2})([^*\n]+?)\1")
-    NOTE = re.compile(r"\s*[(（\[](?:(?:TL|translator'?s?|translation)\s*)?notes?\b.*$", re.I)
-
     def __init__(self, cfg, port):
-        self.cfg = cfg
-        t = cfg["translate"]
-        self.m = m = t["models"][t["model"]]
         self.port = port
-        # For its _clean() and vntl's raw prompt format; never started as a thread.
-        self.tr = core.Translator(cfg, port, core.Sink())
-        # Brackets in images are text (【限定】, [第2話]); only explicit notes go.
-        self.tr.strip_notes = False
-        self.context_lines = t["context_lines"]
-        if "image_prompt" in m:
-            self.fmt, self.system = m["image_prompt"], m.get("image_system")
-        elif m.get("prompt") and not m.get("system") and not m.get("image_system"):
-            # Instruction-in-the-turn models (hymt): their own prompt around the list.
-            self.fmt, self.system = m["prompt"], None
-        else:
-            self.fmt, self.system = "{text}", m.get("image_system") or cfg["image"]["system"]
-        self.slot = None
+        self.tr = core.ListTranslator(cfg, port, "image", cfg["image"]["system"], None)
 
     def _pick_slot(self):
         """The last slot, when the server has more than one; any otherwise."""
@@ -423,96 +389,12 @@ class ImageTranslator:
         return n - 1 if n > 1 else -1
 
     def translate(self, texts, progress=None):
-        self.progress = progress or Progress()
-        self.progress.start("translating boxes", len(texts))
+        progress = progress or Progress()
+        progress.start("translating boxes", len(texts))
         with _translate_lock:
-            if self.slot is None:
-                self.slot = self.tr.slot = self._pick_slot()
-            if self.m["style"] == "vntl":
-                return self._one_by_one(texts, [])
-            out, history = [], []
-            for chunk in self._chunks(texts):
-                got = self._numbered(chunk, history)
-                if got is None:
-                    dlog(f"numbered list didn't come back whole; {len(chunk)} blocks one by one")
-                    got = self._one_by_one(chunk, history)
-                history = list(zip(chunk, got))
-                out += got
-                self.progress.set(len(out))
-            return out
-
-    @staticmethod
-    def _chunks(texts):
-        chunk, n = [], 0
-        for t in texts:
-            if chunk and n + len(t) > CHUNK_CHARS:
-                yield chunk
-                chunk, n = [], 0
-            chunk.append(t)
-            n += len(t)
-        if chunk:
-            yield chunk
-
-    @staticmethod
-    def _listed(texts):
-        return "\n".join(f"{i}. {t}" for i, t in enumerate(texts, 1))
-
-    def _numbered(self, texts, history):
-        msgs = [{"role": "system", "content": self.system}] if self.system else []
-        if history:
-            msgs += [{"role": "user", "content": self.fmt.format(text=self._listed([s for s, _ in history]))},
-                     {"role": "assistant", "content": self._listed([t for _, t in history])}]
-        msgs.append({"role": "user", "content": self.fmt.format(text=self._listed(texts))})
-        chars = sum(len(t) for t in texts)
-        base = self.progress.done
-
-        def seen(text):
-            # Item k begun means the ones before it are done.
-            if nums := [int(m[1]) for m in self.NUMBERED_START.finditer(text)]:
-                self.progress.set(base + min(max(nums) - 1, len(texts)))
-
-        raw = core.chat(self.port, self.m, msgs, max_tokens=64 + 4 * chars + 8 * len(texts),
-                        slot=self.slot, timeout=120, on_text=seen)
-        dlog("image translation:\n" + raw)
-        got, last = {}, None
-        for line in raw.strip().splitlines():
-            if m := self.NUMBERED.match(line):
-                last = int(m[1])
-                got[last] = m[2].strip()
-            elif not line.strip():
-                # Whatever follows a blank line is a translator's note, not more of the item.
-                last = None
-            elif last is not None:
-                got[last] += " " + line.strip()
-        if sorted(got) != list(range(1, len(texts) + 1)) or not all(got.values()):
-            return None
-        return [self._clean(got[i]) for i in range(1, len(texts) + 1)]
-
-    def _clean(self, out):
-        # Markdown emphasis means nothing drawn into an image.
-        return self.tr._clean(self.NOTE.sub("", self.EMPHASIS.sub(r"\2", out)))
-
-    def _one_by_one(self, texts, history):
-        out = []
-        history = [(None, s, t) for s, t in history]
-        for text in texts:
-            if self.m["style"] == "vntl":
-                t = self.tr.translate(text, history[-self.context_lines:])
-            else:
-                msgs = [{"role": "system", "content": self.system}] if self.system else []
-                for _, s, tr in history[-self.context_lines:]:
-                    msgs += [{"role": "user", "content": self.fmt.format(text=s)},
-                             {"role": "assistant", "content": tr}]
-                msgs.append({"role": "user", "content": self.fmt.format(text=text)})
-                t = self._clean(core.chat(self.port, self.m, msgs, max_tokens=64 + 4 * len(text),
-                                             stop=["\n\n"], slot=self.slot, timeout=120))
-                # The system prompt asks for a numbered list; a lone block may still get a "1.".
-                if m := self.NUMBERED.match(t):
-                    t = m[2].strip()
-            out.append(t)
-            history.append((None, text, t))
-            self.progress.step()
-        return out
+            if self.tr.slot is None:
+                self.tr.slot = self.tr.tr.slot = self._pick_slot()
+            return self.tr.translate(texts, progress.set)
 
 
 def _mask(shape, quads):
@@ -979,8 +861,8 @@ def translate_image(data, cfg, port, progress=None):
     furi = _furigana(kept)
     boxes_kept = kept
     kept = [b for i, b in enumerate(kept) if i not in furi]
-    left = [b for b in kept if not wants_translation(b.text, skip)]
-    blocks = group([b for b in kept if wants_translation(b.text, skip)], left)
+    left = [b for b in kept if not core.wants_translation(b.text, skip)]
+    blocks = group([b for b in kept if core.wants_translation(b.text, skip)], left)
     owner = {id(b): bl for bl in blocks for b in bl.boxes}
     for i, base in furi.items():
         if bl := owner.get(id(base)):
