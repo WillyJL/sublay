@@ -691,16 +691,79 @@ def write_chapters(path, chapters):
     Path(path).write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
-def translate_chapters(cfg, port, chapters, how, report=core.progress):
+SUB_TIME = re.compile(r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->")
+SUB_MARKUP = re.compile(r"<[^>]*>|\{[^}]*\}")
+SIDECAR_SUBS = (".ass", ".ssa", ".srt", ".vtt")
+
+
+def _srt_lines(text):
+    """(start seconds, text) of each cue in SRT text, markup removed, in order."""
+    out = []
+    for block in re.split(r"\n\s*\n", text.replace("\r", "")):
+        rows = block.strip().split("\n")
+        for i, row in enumerate(rows):
+            if m := SUB_TIME.match(row):
+                h, mi, sec, frac = m.groups()
+                text = " ".join(t for r in rows[i + 1:] if (t := SUB_MARKUP.sub("", r).strip()))
+                if text:
+                    out.append((int(h) * 3600 + int(mi) * 60 + int(sec) + float(f"0.{frac}"), text))
+                break
+    return sorted(out)
+
+
+def existing_subtitles(media, info, skip):
+    """(start, text) lines of subtitles that came with media, for context, or []: a file next to
+    it named like it (MEDIA.srt, MEDIA.LANG.ass, …) or a text track in it; the original language
+    first (one not in skip), then files, then the default track."""
+    skip = set(skip) | {LANGS[c][0] for c in skip if c in LANGS}
+    found = []
+    for path in sorted(media.parent.iterdir()):
+        if path.suffix.lower() in SIDECAR_SUBS and (path.stem == media.stem or path.stem.startswith(f"{media.stem}.")):
+            lang = path.stem[len(media.stem):].rpartition(".")[2]
+            found.append(((lang.lower() in skip, 0, 0), path.name, ["-i", str(path)]))
+    for st in info["streams"]:
+        if st["codec_type"] == "subtitle" and st.get("codec_name") in TEXT_SUBS:
+            lang = st.get("tags", {}).get("language", "")
+            default = st.get("disposition", {}).get("default", 0)
+            found.append(((lang.lower() in skip, 1, -default), f"subtitle track {st['index']}",
+                          ["-i", str(media), "-map", f"0:{st['index']}"]))
+    for _, name, args in sorted(found, key=lambda f: f[0]):
+        r = _run(["ffmpeg", "-v", "error", *args, "-f", "srt", "-"], capture_output=True, text=True)
+        if r.returncode == 0 and (lines := _srt_lines(r.stdout)):
+            log(f"chapter context from {name}")
+            return lines
+    return []
+
+
+def chapter_context(chapters, lines, n):
+    """The text of the first n lines ((start, text), in order) in each chapter, joined."""
+    out = []
+    for c in chapters:
+        a, b = float(c["start_time"]), float(c["end_time"])
+        out.append(" / ".join([t for start, t in lines if a <= start < b][:n]))
+    return out
+
+
+def translate_chapters(cfg, port, chapters, how, lines=(), report=core.progress):
     """chapters with their titles translated where they need it. how: "translation" (just the
-    translation) or "combined" ("Translation (Source)")."""
+    translation) or "combined" ("Translation (Source)"). lines: (start, text) of what's said, in
+    order, the first [video] chapters_context of each chapter going to the model as context."""
     skip = set(cfg["translate"]["skip_languages"])
     todo = [i for i, c in enumerate(chapters) if core.wants_translation(c["title"], skip)]
     log(f"translating {len(todo)} chapter title{'s' * (len(todo) != 1)}")
     tr = core.ListTranslator(cfg, port, "chapters", cfg["video"]["chapters_system"], core.SUBTITLE_SLOT)
+    n = cfg["video"]["chapters_context"]
+    context = None
+    if n and lines:
+        if tr.takes_context:
+            context = chapter_context([chapters[i] for i in todo], lines, n)
+        else:
+            log("chapter context skipped: the translator has no system prompt to put it in")
     try:
         got = tr.translate([chapters[i]["title"] for i in todo],
-                           lambda n: report(n / len(todo), f"translating chapters, {n} of {len(todo)}"))
+                           lambda n: report(n / len(todo), f"translating chapters, {n} of {len(todo)}"),
+                           context, "For context only, these are the first lines said in each chapter, "
+                                    "numbered like the titles. Never translate or mention them:")
     except OSError as e:
         log("chapter translation failed:", e)
         return chapters
@@ -853,11 +916,12 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
 
     chapter_file = None
 
-    def put_chapters(port, at):
-        """Translates the chapters on the llama-server on port, as the bar goes from at."""
+    def put_chapters(port, at, lines):
+        """Translates the chapters on the llama-server on port, with lines ((start, text)) said in
+        them as context, as the bar goes from at."""
         nonlocal chapter_file
         end = _share(at, chapter_secs, output_secs)
-        new = translate_chapters(cfg, port, chapters, how, _span(at, end))
+        new = translate_chapters(cfg, port, chapters, how, lines, _span(at, end))
         chapter_file = tmp / "chapters.txt" if out else sidecar
         write_chapters(chapter_file, new)
         if not out:
@@ -869,11 +933,13 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
             raise SystemExit("nothing to do: no subtitles, no chapters to translate and no output video")
         at = 0
         if how != "no":
+            # Nothing is transcribed, so the context is whatever subtitles there already are.
+            lines = existing_subtitles(media, info, skip) if s["chapters_context"] else []
             server = engine.server if engine else core.LlamaServer(cfg, cfg["translate"]["models"][
                 cfg["translate"]["model"]])
             try:
                 _check()
-                at = put_chapters(server.port, 0)
+                at = put_chapters(server.port, 0, lines)
             finally:
                 if not engine:
                     server.stop()
@@ -923,7 +989,7 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
             at = end
         _check()
         if how != "no":
-            at = put_chapters(pipeline.server.port, at)
+            at = put_chapters(pipeline.server.port, at, [(l.start, l.src) for l in lines])
     finally:
         pipeline.stop()
     _check()

@@ -49,6 +49,8 @@ class Job:
         self.media, self.output = req["media"], req.get("output")
         self.subs, self.subs_track, self.subs_format = req.get("subs") or "file", req.get("subs_track"), req.get("subs_format")
         self.chapters = req.get("chapters")
+        if req.get("chapters_context") is not None:
+            self.cfg["video"]["chapters_context"] = req["chapters_context"]
         self.out = queue.Queue()
         self.cancel = threading.Event()
 

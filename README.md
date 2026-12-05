@@ -95,6 +95,10 @@ They go into the output video when there is one, else into `clip.chapters.txt` n
 (FFMETADATA, for mpv's `--chapters-file` or `ffmpeg -i clip.mkv -i clip.chapters.txt
 -map_chapters 1`). Titles with nothing to translate (`Chapter 3`) stay as they are. With
 `--video-subs no`, nothing is transcribed, so that's only llama-server, for a few seconds.
+The model sees the first lines said in each chapter as context (`--video-chapters-context N`,
+3 by default, 0 = off; models with a system prompt only): from the transcript, or with
+`--video-subs no` from subtitles already there, a file named like the video next to it
+(`clip.srt`, `clip.jpn.ass`, …) or else a text track in it, the original language first.
 
 `--video-subs-track` picks `translation`, `source`, `combined` (source above translation, styled
 like the overlay) or, except for burning, `all`. By default files and embeds get all of them

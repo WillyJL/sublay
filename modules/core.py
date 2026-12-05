@@ -1115,18 +1115,28 @@ class ListTranslator:
         else:
             self.fmt, self.system = "{text}", m.get(f"{kind}_system") or system
 
-    def translate(self, texts, done=lambda n: None, context=""):
+    @property
+    def takes_context(self):
+        """Whether translate() can use context: only in a system prompt."""
+        return bool(self.system) and self.m["style"] != "vntl"
+
+    def translate(self, texts, done=lambda n: None, context=None, context_intro=""):
         """Translations of texts, in order ("" where one failed). done(n) is called as the
-        first n come back. context is added to the system prompt, for models that have one."""
+        first n come back. context: a note for each text ("" for none), put in the system prompt
+        after context_intro, numbered like the texts of each request; see takes_context."""
         if self.m["style"] == "vntl":
             return self._one_by_one(texts, [], done)
-        system = self.system and (f"{self.system}\n\n{context}" if context else self.system)
         out, history = [], []
         for chunk in self._chunks(texts):
+            notes = context[len(out):len(out) + len(chunk)] if context and self.takes_context else []
+            system = self.system
+            if any(notes):
+                system += f"\n\n{context_intro}\n" + "\n".join(f"{i}. {n}" for i, n in enumerate(notes, 1) if n)
+                dlog("list context:\n" + system[len(self.system):].strip())
             got = self._numbered(chunk, history, system, lambda n: done(len(out) + n))
             if got is None:
                 dlog(f"numbered list didn't come back whole; {len(chunk)} items one by one")
-                got = self._one_by_one(chunk, history, lambda n: done(len(out) + n), system)
+                got = self._one_by_one(chunk, history, lambda n: done(len(out) + n), self.system)
             history = list(zip(chunk, got))
             out += got
             done(len(out))

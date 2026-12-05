@@ -56,6 +56,9 @@ def main():
                             "MEDIA.chapters.txt: just the translation, combined as \"Translation (Source)\", "
                             "or auto: translation when the subtitles are, else combined (always with "
                             "--video-subs no); default from config, else auto")
+    video.add_argument("--video-chapters-context", type=int, metavar="N",
+                       help="show the model the first N lines said in each chapter (with --video-subs no, "
+                            "from subtitles next to or in MEDIA), 0 = off; default from config")
 
     img = ap.add_argument_group("--image options")
     img.add_argument("--image-inpaint", choices=["auto", "fill", "lama"],
@@ -64,7 +67,7 @@ def main():
     args = ap.parse_args()
 
     def used(prefix):
-        return [k for k, v in vars(args).items() if k.startswith(prefix) and v not in (None, False)]
+        return [k for k, v in vars(args).items() if k.startswith(prefix) and v is not None and v is not False]
 
     if args.video is None and used("video_"):
         ap.error("--video-* options need --video")
@@ -115,12 +118,14 @@ def main():
             control.run_video(cfg["live"]["port"], {
                 "media": args.video, "output": args.output, "subs": args.video_subs,
                 "subs_track": args.video_subs_track, "subs_format": args.video_subs_format,
-                "chapters": args.video_chapters,
+                "chapters": args.video_chapters, "chapters_context": args.video_chapters_context,
                 "profile": args.profile or "",
                 **{k: v for k, v in overrides.items() if not k.startswith("live_")}})
             return
     lock = None if copy_only else core.single_instance()  # held until exit
     config.apply(cfg, overrides)
+    if args.video_chapters_context is not None:
+        cfg["video"]["chapters_context"] = args.video_chapters_context
     if args.fetch is not None:
         from modules.fetch import fetch
         fetch(cfg, args.fetch)
