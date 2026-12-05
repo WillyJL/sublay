@@ -40,10 +40,10 @@ def main():
     live.add_argument("--live-no-partial", action="store_true", help="don't translate in-progress lines")
 
     video = ap.add_argument_group("--video options")
-    video.add_argument("--video-subs", choices=["file", "embed", "burn", "no"],
-                       help="file: write subtitle files (default), next to -o's video if given, else MEDIA; "
-                            "embed: copy MEDIA with subtitle tracks added; burn: re-encode MEDIA's video "
-                            "with subtitles rendered in; no: no subtitles, no transcription")
+    video.add_argument("--video-subs", choices=["no", "file", "embed", "burn"],
+                       help="no: no subtitles, no transcription; file: write subtitle files (default), next "
+                            "to -o's video if given, else MEDIA; embed: copy MEDIA with subtitle tracks added; "
+                            "burn: re-encode MEDIA's video with subtitles rendered in")
     shared.add_argument("-o", "--output", "--video-output", "--image-output", metavar="PATH",
                         help="--video: the output video, always a video whatever --video-subs is (default "
                              "MEDIA.subbed.EXT for embed, MEDIA.burned.EXT for burn, none otherwise), in the "
