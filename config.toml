@@ -169,16 +169,16 @@ system = "You are an expert subtitle translator. Translate each line the user se
 sampling = { temperature = 0.2, top_p = 0.95, min_p = 0.05 }
 request = { chat_template_kwargs = { enable_thinking = false } }
 
-[subtitles]
-# --subs: transcribe and translate a whole file offline. Fonts and colors come
+[video]
+# --video: transcribe and translate a whole file offline. Fonts and colors come
 # from [overlay].
-# What --subs-mode file writes, embed adds and burn renders: "translation", "source", "combined"
+# What --video-subs file writes, embed adds and burn renders: "translation", "source", "combined"
 # (source above its translation), or for file/embed "all" (three files/tracks). "" = all for
 # file/embed, combined for burn. MP4/MOV/WebM subtitles can't be styled, so embedding there
 # adds them plain, combined as two lines.
-track = ""
-# --subs-mode file format: "ass" (styled), "srt" or "vtt". "" = from -o's extension, else ass.
-format = "vtt"
+subs_track = ""
+# --video-subs file format: "ass" (styled), "srt" or "vtt". "" = from -o's extension, else ass.
+subs_format = "vtt"
 # Only used to tag tracks; the translation prompts decide the actual language.
 translation_language = "en"
 # Lines longer than this (seconds, or characters with CJK counting double) are split into
@@ -202,7 +202,7 @@ translation_size = 52
 margin_v = 50
 width = 0.8
 
-[subtitles.burn]
+[video.burn]
 # The video is re-encoded with the source's codec and pixel format; audio and other streams
 # are copied. "auto" tries VAAPI on each render node, then NVENC, then software;
 # "vaapi", "nvenc" or "none" force one.
@@ -271,10 +271,10 @@ file = "models/cyrillic_PP-OCRv5_rec_mobile.onnx"
 url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/cyrillic_PP-OCRv5_rec_mobile.onnx"
 
 [live]
-# Live mode serves images (from --image and the browser extension) and --subs jobs on
+# Live mode serves images (from --image and the browser extension) and --video jobs on
 # 127.0.0.1:port.
 port = 8738
-# After the last --subs job sent to live mode, keep its models loaded (and listening paused) this
+# After the last --video job sent to live mode, keep its models loaded (and listening paused) this
 # many seconds before going back to what was loaded before, so a batch of jobs doesn't reload
 # them, or start listening, between each.
 grace_secs = 10

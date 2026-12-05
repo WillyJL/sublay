@@ -1,5 +1,5 @@
 """Live mode as a long-running service: a tray and the local server that are always up, a
-profile that is loaded, switched and unloaded while it runs, and a queue of --subs jobs from the
+profile that is loaded, switched and unloaded while it runs, and a queue of --video jobs from the
 command line that run on its models, switching profile as needed and back after."""
 import itertools
 import json
@@ -12,7 +12,7 @@ import time
 from PyQt6 import QtCore, QtWidgets
 from PyQt6.QtCore import Qt
 
-from . import config, control, core, gui, image, subtitles
+from . import config, control, core, gui, image, video
 from .core import log
 from .gui import profile_name
 from .overlay import Bridge, Overlay, QtSink
@@ -32,7 +32,7 @@ class Home:
 
 
 class Job:
-    """A --subs run for a client; what it logs goes to the client through out."""
+    """A --video run for a client; what it logs goes to the client through out."""
     ids = itertools.count(1)
 
     def __init__(self, req):
@@ -47,7 +47,7 @@ class Job:
         self.cfg["_profile"] = self.profile
         self.key = core.engine_key(self.cfg)
         self.media, self.output = req["media"], req.get("output")
-        self.mode, self.track, self.fmt = req.get("mode") or "file", req.get("track"), req.get("format")
+        self.subs, self.subs_track, self.subs_format = req.get("subs") or "file", req.get("subs_track"), req.get("subs_format")
         self.out = queue.Queue()
         self.cancel = threading.Event()
 
@@ -160,7 +160,7 @@ class Service(QtCore.QObject):
     # Jobs (HTTP threads)
 
     def submit(self, req):
-        """Queues a --subs job (ValueError for a bad request) and returns it."""
+        """Queues a --video job (ValueError for a bad request) and returns it."""
         job = Job(req)
         with self.cv:
             if self.quitting:
@@ -173,7 +173,7 @@ class Service(QtCore.QObject):
             self.cv.notify_all()
         if ahead:
             job.say(f"queued, {ahead} ahead")
-        log(f"subs job {job.id}: {job.media} ({profile_name(job.profile)})")
+        log(f"video job {job.id}: {job.media} ({profile_name(job.profile)})")
         self.changed.emit()
         return job
 
@@ -183,7 +183,7 @@ class Service(QtCore.QObject):
         with self.cv:
             if job in self.jobs:
                 self.jobs.remove(job)
-                log(f"subs job {job.id} dropped")
+                log(f"video job {job.id} dropped")
         self.changed.emit()
 
     def _unavailable(self):
@@ -191,7 +191,7 @@ class Service(QtCore.QObject):
         if self.state != "on":
             return "loading a profile" if self.state == "loading" else "no profile loaded"
         if self._foreign():
-            return "busy with a subs job on another profile"
+            return "busy with a video job on another profile"
         if not self.engine.server:
             return "translation is disabled in this profile"
         return None
@@ -409,9 +409,9 @@ class Service(QtCore.QObject):
             self._pause_live(True)
             if job.cancel.is_set() or not self._ensure(job.cfg, job.profile, job.cancel.is_set):
                 raise SystemExit("cancelled")
-            log(f"subs job {job.id} running on {profile_name(job.profile)}")
-            subtitles.run(job.cfg, job.mode, job.media, job.output, job.track, job.fmt, engine=self.engine,
-                          cancel=job.cancel)
+            log(f"video job {job.id} running on {profile_name(job.profile)}")
+            video.run(job.cfg, job.subs, job.media, job.output, job.subs_track, job.subs_format,
+                      engine=self.engine, cancel=job.cancel)
             error = None
         except SystemExit as e:
             error = e.code if isinstance(e.code, str) else f"exit {e.code}" if e.code else None
@@ -420,7 +420,7 @@ class Service(QtCore.QObject):
         finally:
             core.log_taps.remove(job.say)
             core.progress_taps.remove(job.progress)
-        log(f"subs job {job.id} {'failed: ' + error if error else 'done'}")
+        log(f"video job {job.id} {'failed: ' + error if error else 'done'}")
         job.finish(error)
 
     def _close_engine(self):

@@ -25,7 +25,7 @@ def main():
     modes = ap.add_argument_group("modes")
     mode = modes.add_mutually_exclusive_group()
     mode.add_argument("--live", action="store_true", help="live subtitles of system audio in an overlay (default)")
-    mode.add_argument("--subs", metavar="MEDIA", help="subtitle a media file offline (see --subs-mode)")
+    mode.add_argument("--video", metavar="MEDIA", help="subtitle a media file offline (see --video-subs)")
     mode.add_argument("--image", metavar="SRC",
                       help="translate the text in an image: a file, - for stdin, clip for the clipboard, or "
                            "region to select part of the screen; "
@@ -37,18 +37,18 @@ def main():
     live.add_argument("--live-file", metavar="MEDIA", help="play a media file through the overlay instead of system audio")
     live.add_argument("--live-no-partial", action="store_true", help="don't translate in-progress lines")
 
-    subs = ap.add_argument_group("--subs options")
-    subs.add_argument("--subs-mode", choices=["file", "embed", "burn"],
-                      help="file: write subtitle files next to MEDIA (default); embed: copy MEDIA with "
-                           "subtitle tracks added; burn: re-encode MEDIA's video with subtitles rendered in")
-    shared.add_argument("-o", "--output", "--subs-output", "--image-output", metavar="PATH",
-                        help="--subs: output path, default MEDIA.LANG.FORMAT, MEDIA.subbed.EXT or "
+    video = ap.add_argument_group("--video options")
+    video.add_argument("--video-subs", choices=["file", "embed", "burn"],
+                       help="file: write subtitle files next to MEDIA (default); embed: copy MEDIA with "
+                            "subtitle tracks added; burn: re-encode MEDIA's video with subtitles rendered in")
+    shared.add_argument("-o", "--output", "--video-output", "--image-output", metavar="PATH",
+                        help="--video: output path, default MEDIA.LANG.FORMAT, MEDIA.subbed.EXT or "
                              "MEDIA.burned.EXT; --image: write the translated image here (PNG)")
-    subs.add_argument("--subs-track", choices=["translation", "source", "combined", "all"],
-                      help="what to write, embed or burn (all: every track, not for burn); default from config, "
-                           "else all, or combined for burn")
-    subs.add_argument("--subs-format", choices=["ass", "srt", "vtt"],
-                      help="file format for --subs-mode file; default from config, else -o's extension, else ass")
+    video.add_argument("--video-subs-track", choices=["translation", "source", "combined", "all"],
+                       help="what to write, embed or burn (all: every track, not for burn); default from config, "
+                            "else all, or combined for burn")
+    video.add_argument("--video-subs-format", choices=["ass", "srt", "vtt"],
+                       help="file format for --video-subs file; default from config, else -o's extension, else ass")
 
     img = ap.add_argument_group("--image options")
     img.add_argument("--image-inpaint", choices=["auto", "fill", "lama"],
@@ -59,16 +59,16 @@ def main():
     def used(prefix):
         return [k for k, v in vars(args).items() if k.startswith(prefix) and v not in (None, False)]
 
-    if args.subs is None and used("subs_"):
-        ap.error("--subs-* options need --subs")
+    if args.video is None and used("video_"):
+        ap.error("--video-* options need --video")
     if args.image is None and used("image_"):
         ap.error("--image-* options need --image")
-    if (args.subs is not None or args.fetch is not None or args.image is not None) and used("live_"):
+    if (args.video is not None or args.fetch is not None or args.image is not None) and used("live_"):
         ap.error("--live-* options need --live (or no mode)")
-    if args.output is not None and args.subs is None and args.image is None:
-        ap.error("-o needs --subs or --image")
-    if args.subs_format and args.subs_mode not in (None, "file"):
-        ap.error("--subs-format only applies to --subs-mode file")
+    if args.output is not None and args.video is None and args.image is None:
+        ap.error("-o needs --video or --image")
+    if args.video_subs_format and args.video_subs not in (None, "file"):
+        ap.error("--video-subs-format only applies to --video-subs file")
 
     core.DEBUG = args.debug
     if args.image is not None:
@@ -80,7 +80,7 @@ def main():
     overrides = {k: getattr(args, k) if getattr(args, k) is not False else None
                  for k in ("stt", "stt_context", "stt_vocabulary", "translator", "no_translate", "split", "live_file",
                            "live_no_partial")}
-    if args.subs is None and args.fetch is None:
+    if args.video is None and args.fetch is None:
         # Live mode loads nothing until asked, unless the command line picks a setup.
         from modules import service
         given = {k: v for k, v in overrides.items() if v not in (None, False)}
@@ -92,13 +92,14 @@ def main():
         core.load_tc(args.verbose)
         service.run(cfg, home)
         return
-    if args.subs is not None:
+    if args.video is not None:
         from modules import control
         if control.live(cfg["live"]["port"]):
             # Live mode runs it on its models, loading this profile for it if need be.
-            control.run_subs(cfg["live"]["port"], {
-                "media": args.subs, "output": args.output, "mode": args.subs_mode, "track": args.subs_track,
-                "format": args.subs_format, "profile": args.profile or "",
+            control.run_video(cfg["live"]["port"], {
+                "media": args.video, "output": args.output, "subs": args.video_subs,
+                "subs_track": args.video_subs_track, "subs_format": args.video_subs_format,
+                "profile": args.profile or "",
                 **{k: v for k, v in overrides.items() if not k.startswith("live_")}})
             return
     lock = core.single_instance()  # held until exit
@@ -108,9 +109,10 @@ def main():
         fetch(cfg, args.fetch)
         return
     core.load_tc(args.verbose)
-    from modules import subtitles
+    from modules import video
     core.progress_taps.append(core.draw_bar)
-    subtitles.run(cfg, args.subs_mode or "file", args.subs, args.output, args.subs_track, args.subs_format)
+    video.run(cfg, args.video_subs or "file", args.video, args.output, args.video_subs_track,
+              args.video_subs_format)
 
 
 if __name__ == "__main__":

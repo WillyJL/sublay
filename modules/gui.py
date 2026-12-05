@@ -428,7 +428,7 @@ class Windows(QtCore.QObject):
 
 
 def _icon(look="on", alpha=1.0):
-    """on: yellow; paused: dimmed yellow with a pause mark; job: blue, --subs jobs running (or
+    """on: yellow; paused: dimmed yellow with a pause mark; job: blue, --video jobs running (or
     just ran, see [live] grace_secs); off: grey. alpha fades it, for the pulse while loading."""
     pm = QtGui.QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
@@ -537,11 +537,11 @@ class Tray(QtWidgets.QSystemTrayIcon):
                                    else "paused" if st["paused"] or not st["listening"] else "on"))
                 tip = f"sublay: {profile_name(st['active'])}{' (paused)' if st['paused'] else ''}"
                 if st["job"] is not None:
-                    tip = f"sublay: {profile_name(st['active'])}, subs job"
+                    tip = f"sublay: {profile_name(st['active'])}, video job"
                     if st["queued"]:
                         tip += f" ({st['queued']} queued)"
                 elif st["busy"]:
-                    tip = f"sublay: {profile_name(st['active'])}, waiting for more subs jobs"
+                    tip = f"sublay: {profile_name(st['active'])}, waiting for more video jobs"
                 if st["home"] != st["active"]:
                     tip += f"\nthen {'nothing loaded' if st['home'] is None else profile_name(st['home'])}"
         if st["error"]:

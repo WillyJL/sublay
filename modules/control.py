@@ -1,4 +1,4 @@
-"""The live instance's local HTTP server, and --image and --subs, which use it when a live
+"""The live instance's local HTTP server, and --image and --video, which use it when a live
 instance is running and work on their own otherwise.
 
 GET  /status            what's loaded and running (Service.status()), JSON
@@ -6,7 +6,7 @@ POST /image/translate   image bytes -> {png, w, h, blocks}; ?inpaint= auto|fill|
                         ?progress=1 streams JSON lines: {progress}…, then {result} or {error}
 POST /image/show        image bytes -> opens a result window, over ?x=&y=&w=&h= if given;
                         ?title=, ?inpaint=
-POST /subs/run          a --subs job as JSON -> JSON lines: {log} and {progress: [fraction or
+POST /video/run         a --video job as JSON -> JSON lines: {log} and {progress: [fraction or
                         null when a step ends, text, time left or null]}…, then {done, error}
 
 Errors are JSON {error} with a 4xx/5xx status. Only the CLI (no Origin) and the browser extension
@@ -77,7 +77,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._allowed():
             return
         url = urllib.parse.urlsplit(self.path)
-        if url.path not in ("/image/translate", "/image/show", "/subs/run"):
+        if url.path not in ("/image/translate", "/image/show", "/video/run"):
             self._reply(404, {"error": "not found"})
             return
         try:
@@ -89,8 +89,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply(413, {"error": "request too large"})
             return
         data = self.rfile.read(n)
-        if url.path == "/subs/run":
-            self._subs(data)
+        if url.path == "/video/run":
+            self._video(data)
             return
         try:
             image.check(data)
@@ -161,8 +161,8 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def _subs(self, data):
-        """Queues a --subs job and streams what it logs as JSON lines, then {"done", "error"}.
+    def _video(self, data):
+        """Queues a --video job and streams what it logs as JSON lines, then {"done", "error"}.
         The job is dropped if the client goes away. Not for the extension: only the CLI."""
         if self.headers.get("Origin"):
             self._reply(403, {"error": "origin not allowed"})
@@ -235,7 +235,7 @@ def serve(cfg, translate, show, status, submit=None, drop=None):
     for this image, or None; progress: an image.Progress to keep up to date); show(data, title, region, inpaint) opens a result window, over
     region ([x, y, w, h] in screen coordinates) if given; status() -> a dict for /status,
     whose "unavailable" (why images can't be translated now, if they can't) /image/show checks first;
-    submit(req) queues a --subs job (see service.Job), drop(job) unqueues or stops it. Returns the
+    submit(req) queues a --video job (see service.Job), drop(job) unqueues or stops it. Returns the
     server, or None if the port is taken."""
     port = cfg["live"]["port"]
     try:
@@ -382,15 +382,15 @@ def _standalone(cfg, data, title, region, output, lock):
     qapp.exec()
 
 
-def run_subs(port, req):
-    """Has the live instance on port run a --subs job and relays its log; exits with its error."""
+def run_video(port, req):
+    """Has the live instance on port run a --video job and relays its log; exits with its error."""
     req = {**req, "media": os.path.abspath(req["media"]),
            "output": req["output"] and os.path.abspath(req["output"])}
     if not os.path.isfile(req["media"]):
         raise SystemExit(f"no such file: {req['media']}")
     conn = http.client.HTTPConnection("127.0.0.1", port)
     try:
-        conn.request("POST", "/subs/run", json.dumps(req).encode(), {"Content-Type": "application/json"})
+        conn.request("POST", "/video/run", json.dumps(req).encode(), {"Content-Type": "application/json"})
         r = conn.getresponse()
         if r.status != 200:
             try:

@@ -36,21 +36,21 @@ uv sync --python /usr/bin/python3.12
 ./sublay.py --split                    # left and right channels as separate speakers
 ./sublay.py --live-no-partial          # only translate finished lines
 ./sublay.py --debug                    # log partials, drops and join decisions
-./profiles/jpn.toml --subs clip.mkv    # same as ./sublay.py -p jpn --subs clip.mkv
+./profiles/jpn.toml --video clip.mkv   # same as ./sublay.py -p jpn --video clip.mkv
 ```
 
 ### Live mode
 
 Live mode is made to run in the background all the time (start it with your session). Plain
 `./sublay.py` loads nothing: no models, no llama-server, no audio capture, just a tray icon
-and the local server for images, the browser extension and `--subs`. Pick what to load from
+and the local server for images, the browser extension and `--video`. Pick what to load from
 the tray's *Profile* menu: *Default* (`config.toml` alone), one of `profiles/`, or *Disable*
 to unload again; a profile picked there loads with listening paused, until you click the
 icon. `-p` or any model option on the command line loads that setup at startup, listening.
 
 The icon is grey with nothing loaded, pulses in the colour it is changing to while loading or
 unloading, is yellow while listening, dimmed with a pause mark while paused, and blue while
-`--subs` jobs run. Left-clicking it pauses or resumes listening, or, with nothing loaded, loads
+`--video` jobs run. Left-clicking it pauses or resumes listening, or, with nothing loaded, loads
 the profile last picked without listening yet (remembered in `~/.config/sublay/state.toml`).
 The menu also has *Translate clipboard image*, *Translate region…*, *Active* (unchecking it
 unloads the profile, checking it loads the last one, like clicking the icon), *Pause listening*
@@ -58,7 +58,7 @@ unloads the profile, checking it loads the last one, like clicking the icon), *P
 being heard, the VAD's state and the translation context are forgotten) and *Split channels*
 (like `--split`; kept when switching profiles).
 
-`--subs` hands its job to a running live mode instead of loading the models a second time. Live
+`--video` hands its job to a running live mode instead of loading the models a second time. Live
 mode queues it, loads the profile and models it asks for (pausing listening meanwhile), and
 the command prints the job's log as it goes; Ctrl+C cancels the job. Jobs for the models
 already loaded go first, as long as no job for other models was waiting before them. After
@@ -71,21 +71,21 @@ These run as fast as the GPU allows, with no overlay (in live mode when that's r
 above). After transcribing, every line is retranslated knowing the lines that follow it.
 
 ```sh
-./sublay.py --subs clip.mkv                         # clip.eng.vtt, clip.mul.vtt, clip.jpn.vtt
-./sublay.py --subs clip.mkv --subs-track translation --subs-format ass  # just clip.eng.ass
-./sublay.py --subs clip.mkv -o out.srt              # out.eng.srt, out.mul.srt, out.jpn.srt
-./sublay.py --subs clip.mkv --subs-mode embed       # clip.subbed.mkv, all tracks added
-./sublay.py --subs clip.mp4 --subs-mode burn        # clip.burned.mp4 with the combined track
+./sublay.py --video clip.mkv                       # clip.eng.vtt, clip.mul.vtt, clip.jpn.vtt
+./sublay.py --video clip.mkv --video-subs-track translation --video-subs-format ass  # just clip.eng.ass
+./sublay.py --video clip.mkv -o out.srt            # out.eng.srt, out.mul.srt, out.jpn.srt
+./sublay.py --video clip.mkv --video-subs embed    # clip.subbed.mkv, all tracks added
+./sublay.py --video clip.mp4 --video-subs burn     # clip.burned.mp4 with the combined track
 ```
 
-`--subs-track` picks `translation`, `source`, `combined` (source above translation, styled
+`--video-subs-track` picks `translation`, `source`, `combined` (source above translation, styled
 like the overlay) or, except for burning, `all`. By default files and embeds get all of them
 and burning gets combined. Embedding into MP4/MOV/WebM drops the styling, since their subtitle
 codecs can't carry it, so combined there is just the two lines stacked. Burning
 re-encodes the video with the source's codec and pixel format, using VAAPI/NVENC when that works, at the lowest quality setting that still
 measures as visually the same as the source (VMAF 95 over a few samples), and copies the audio
 as-is. Videos under 540 lines are upscaled to 540 first so the subtitles stay legible.
-Defaults are under `[subtitles]` in `config.toml`.
+Defaults are under `[video]` in `config.toml`.
 
 Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in
 `profiles/` override just the parts that differ. A profile can build on another with a top-level
@@ -110,8 +110,8 @@ their text, and text the OCR isn't sure about (most sound effects) is left alone
 
 With a live instance running, `--image` hands the image to it and returns at once, translated
 with the profile loaded there (and refused if there is none, or while another profile is
-loaded for a `--subs` job); otherwise it starts llama-server itself, translates, and stops it
-again. If another sublay holds the GPU (`--subs`, or live mode loading a profile), it waits
+loaded for a `--video` job); otherwise it starts llama-server itself, translates, and stops it
+again. If another sublay holds the GPU (`--video`, or live mode loading a profile), it waits
 for it, and goes to live mode as soon as that answers.
 Bind these to keys in your desktop if you want shortcuts; sublay has no global keybinds.
 

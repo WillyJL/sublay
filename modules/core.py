@@ -31,9 +31,9 @@ DEBUG = False
 tc = None
 
 
-# Extra receivers of every log line (without the time), e.g. a --subs client of live mode.
+# Extra receivers of every log line (without the time), e.g. a --video client of live mode.
 log_taps = []
-# Receivers of progress(frac, text, left): draw_bar, or a --subs client of live mode.
+# Receivers of progress(frac, text, left): draw_bar, or a --video client of live mode.
 progress_taps = []
 _out_lock = threading.RLock()
 _bar = ""
@@ -115,7 +115,7 @@ def _run_dir():
 
 def live_instance():
     """One live mode at a time. Separate from single_instance(): live mode holds that one only
-    while a profile is loaded, so --subs and --image can run on their own while it's idle."""
+    while a profile is loaded, so --video and --image can run on their own while it's idle."""
     f = open(os.path.join(_run_dir(), "sublay-live.lock"), "a+")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)

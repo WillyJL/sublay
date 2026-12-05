@@ -251,9 +251,9 @@ def _ass_text(text):
 
 
 def write_ass(path, cues, track, cfg, size, title):
-    s, o = cfg["subtitles"], cfg["overlay"]
+    s, o = cfg["video"], cfg["overlay"]
     w, h = size
-    # Sizes in [subtitles] are for 1080 lines; libass scales to the actual video.
+    # Sizes in [video] are for 1080 lines; libass scales to the actual video.
     res_y = 1080
     res_x = round(res_y * w / h)
     margin = round(res_x * (1 - s["width"]) / 2)
@@ -404,7 +404,7 @@ def _encoders():
 def hw_encoder(cfg, codec, pix_fmt, w, h):
     """First hardware encoder for the source codec that can encode a frame of its size and decodes
     back at that size, as (kind, vaapi device or None, encoder, upload format), or None."""
-    b = cfg["subtitles"]["burn"]
+    b = cfg["video"]["burn"]
     if b["hwaccel"] == "none" or pix_fmt not in HW_PIX:
         return None
     fmt = "p010" if "10" in pix_fmt else "nv12"
@@ -561,7 +561,7 @@ def _search(refs, enc, quality, target, tmp):
 
 
 def burn(cfg, media, ass, out, info, report=core.progress):
-    b = cfg["subtitles"]["burn"]
+    b = cfg["video"]["burn"]
     v = video_stream(info)
     codec, pix = v["codec_name"], v.get("pix_fmt", "yuv420p")
     rate = video_bitrate(info, v)
@@ -656,7 +656,7 @@ def refine(translator, lines, cfg, report=core.progress):
     """Second pass: retranslate every line knowing what comes after it, not just before. The
     context is the first-pass translations, so one bad retranslation can't spread. Progress goes
     to report(frac, text)."""
-    n_after, n_before = cfg["subtitles"]["context_after"], cfg["translate"]["context_lines"]
+    n_after, n_before = cfg["video"]["context_after"], cfg["translate"]["context_lines"]
     todo = [l for l in lines if l.src and l.lang not in translator.skip]
     history = []
     log(f"second pass: retranslating {len(todo)} lines with {n_after} lines of lookahead")
@@ -717,13 +717,13 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
     media = Path(media)
     if not media.is_file():
         raise SystemExit(f"no such file: {media}")
-    s = cfg["subtitles"]
+    s = cfg["video"]
     translating = cfg["translate"]["enabled"]
-    track = track or s["track"] or ("combined" if mode == "burn" else "all")
+    track = track or s["subs_track"] or ("combined" if mode == "burn" else "all")
     info = probe(media)
     v = video_stream(info)
     if mode == "file":
-        fmt = fmt or s["format"]
+        fmt = fmt or s["subs_format"]
         given = Path(output).suffix.lower().lstrip(".") if output else ""
         if not fmt:
             fmt = given if given in FORMATS else "ass"
@@ -743,7 +743,7 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
             tracks = ("source",)
     else:
         if track == "all":
-            raise SystemExit("--subs-track all doesn't work with --subs-mode burn")
+            raise SystemExit("--video-subs-track all doesn't work with --video-subs burn")
         if not v:
             raise SystemExit(f"{media} has no video to burn subtitles into")
         out = Path(output) if output else media.with_name(f"{media.stem}.burned{media.suffix}")
