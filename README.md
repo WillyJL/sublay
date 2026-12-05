@@ -77,6 +77,7 @@ above). After transcribing, every line is retranslated knowing the lines that fo
 ./sublay.py --video clip.mkv --video-subs embed    # clip.subbed.mkv, all tracks added
 ./sublay.py --video clip.mp4 --video-subs burn     # clip.burned.mp4 with the combined track
 ./sublay.py --video clip.mkv --video-subs no -o clip.mp4  # no subtitles, just clip.mp4
+./sublay.py --video clip.mkv --video-subs no       # just the chapter titles, in clip.chapters.txt
 ```
 
 `-o` is always the output video, whatever `--video-subs` is: subtitle files are named after it
@@ -86,6 +87,14 @@ and it's written too, a copy of the input (`file`, `no`), with subtitle tracks a
 streams are copied as they are, except subtitle tracks MP4/MOV/WebM can't hold, which turn
 plain (or are dropped when they're images, like PGS), and attachments outside Matroska. Video
 and audio are never re-encoded for a container (WebM needs VP8/VP9/AV1 and Vorbis/Opus).
+
+Chapter titles are translated too (`--video-chapters`): by default (`auto`) just the
+translation when the subtitles are just the translation, else combined as
+`Translation (Source)`, which `combined` and `translation` ask for outright and `no` turns off.
+They go into the output video when there is one, else into `clip.chapters.txt` next to the input
+(FFMETADATA, for mpv's `--chapters-file` or `ffmpeg -i clip.mkv -i clip.chapters.txt
+-map_chapters 1`). Titles with nothing to translate (`Chapter 3`) stay as they are. With
+`--video-subs no`, nothing is transcribed, so that's only llama-server, for a few seconds.
 
 `--video-subs-track` picks `translation`, `source`, `combined` (source above translation, styled
 like the overlay) or, except for burning, `all`. By default files and embeds get all of them

@@ -48,6 +48,7 @@ class Job:
         self.key = core.engine_key(self.cfg)
         self.media, self.output = req["media"], req.get("output")
         self.subs, self.subs_track, self.subs_format = req.get("subs") or "file", req.get("subs_track"), req.get("subs_format")
+        self.chapters = req.get("chapters")
         self.out = queue.Queue()
         self.cancel = threading.Event()
 
@@ -410,7 +411,7 @@ class Service(QtCore.QObject):
             if job.cancel.is_set() or not self._ensure(job.cfg, job.profile, job.cancel.is_set):
                 raise SystemExit("cancelled")
             log(f"video job {job.id} running on {profile_name(job.profile)}")
-            video.run(job.cfg, job.subs, job.media, job.output, job.subs_track, job.subs_format,
+            video.run(job.cfg, job.subs, job.media, job.output, job.subs_track, job.subs_format, job.chapters,
                       engine=self.engine, cancel=job.cancel)
             error = None
         except SystemExit as e:

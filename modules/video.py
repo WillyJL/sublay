@@ -373,7 +373,8 @@ def duration(info):
 
 
 def probe(path):
-    r = _run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
+    r = _run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-show_chapters", "-of", "json",
+              str(path)],
              capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(f"ffprobe failed on {path}: {r.stderr.strip()}")
@@ -561,7 +562,8 @@ def _search(refs, enc, quality, target, tmp):
     return lo, scores.get(lo) or score(lo)
 
 
-def burn(cfg, media, ass, out, info, report=core.progress):
+def burn(cfg, media, ass, out, info, chapters=None, report=core.progress):
+    """chapters: an FFMETADATA file whose chapters replace media's."""
     b = cfg["video"]["burn"]
     v = video_stream(info)
     codec, pix = v["codec_name"], v.get("pix_fmt", "yuv420p")
@@ -573,10 +575,13 @@ def burn(cfg, media, ass, out, info, report=core.progress):
     # Without a quality search, more pixels need proportionally more bits.
     target = int(rate * b["bitrate_scale"] * size[0] * size[1] / (v["width"] * v["height"]))
     hw = hw_encoder(cfg, codec, pix, *size)
-    maps = ["-map", f"0:{v['index']}", "-map", "0:a?", "-map", "0:s?"]
+    sub_maps, sub_codecs, _ = _carried_subs(info, out)
+    maps = ["-map", f"0:{v['index']}", "-map", "0:a?", *sub_maps]
+    if chapters:
+        maps += ["-map_chapters", "1"]
     if out.suffix.lower() in MATROSKA:
         maps += ["-map", "0:t?"]
-    tail = ["-c:a", "copy", "-c:s", "copy", "-fps_mode", "passthrough", str(out)]
+    tail = ["-c:a", "copy", "-c:s", "copy", *sub_codecs, "-fps_mode", "passthrough", str(out)]
     with tempfile.TemporaryDirectory(prefix="sublay-") as tmp:
         refs = None
         if b["vmaf"] and _has_vmaf():
@@ -604,7 +609,8 @@ def burn(cfg, media, ass, out, info, report=core.progress):
                 log(f"{where} failed ({e}), trying software")
                 continue
             log(f"burning in with {where} at {how}")
-            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *pre, "-i", str(media), *maps,
+            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *pre, "-i", str(media),
+                   *(["-i", str(chapters)] if chapters else []), *maps,
                    "-vf", f"{vf}{suffix}", *args, *rc, *tail]
             if _ffmpeg(cmd, duration(info), "burning", report) == 0:
                 new = video_bitrate(probe(out), video_stream(probe(out)))
@@ -612,41 +618,53 @@ def burn(cfg, media, ass, out, info, report=core.progress):
                 return
             if attempt is not None:
                 log("hardware encode failed, retrying in software")
+    out.unlink(missing_ok=True)
     raise SystemExit("ffmpeg failed to burn in subtitles")
 
 
-def mux(media, out, info, files=None, langs=None, report=core.progress):
+def _carried_subs(info, out):
+    """The -map and -c:s arguments that carry media's subtitle tracks into out, and how many
+    there are: converted where out's container can't hold them as they are (MP4/MOV/WebM),
+    dropped there if they're images."""
+    plain = UNSTYLED.get(out.suffix.lower())
+    maps, codecs, n = [], [], 0
+    for st in info["streams"]:
+        if st["codec_type"] != "subtitle":
+            continue
+        if plain and st.get("codec_name") not in TEXT_SUBS:
+            log(f"dropping subtitle track {st['index']} ({st.get('codec_name')}): {out.suffix} can't hold it")
+            continue
+        maps += ["-map", f"0:{st['index']}"]
+        if plain and st.get("codec_name") != plain:
+            codecs += [f"-c:s:{n}", plain]
+        n += 1
+    return maps, codecs, n
+
+
+def mux(media, out, info, files=None, langs=None, chapters=None, report=core.progress):
     """Copies media's streams into out, with files ({track: subtitle file}) added as subtitle
-    tracks tagged langs[track] = (code, title). Subtitles out's container can't hold as they
-    are are converted, or dropped if they're images; so are attachments outside Matroska."""
+    tracks tagged langs[track] = (code, title), and chapters (an FFMETADATA file) replacing
+    media's. Subtitles out's container can't hold as they are are converted, or dropped if
+    they're images; so are attachments outside Matroska."""
     files = files or {}
     suffix = out.suffix.lower()
     plain = UNSTYLED.get(suffix)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(media)]
     for path in files.values():
         cmd += ["-i", str(path)]
-    cmd += ["-map", "0", "-map", "-0:d?"]
+    if chapters:
+        cmd += ["-i", str(chapters), "-map_chapters", str(len(files) + 1)]
+    sub_maps, sub_codecs, kept = _carried_subs(info, out)
+    cmd += ["-map", "0", "-map", "-0:s?", "-map", "-0:d?", *sub_maps]
     if suffix not in MATROSKA:
         cmd += ["-map", "-0:t?"]
-    kept = []
-    for st in info["streams"]:
-        if st["codec_type"] != "subtitle":
-            continue
-        if plain and st.get("codec_name") not in TEXT_SUBS:
-            log(f"dropping subtitle track {st['index']} ({st.get('codec_name')}): {suffix} can't hold it")
-            cmd += ["-map", f"-0:{st['index']}"]
-        else:
-            kept.append(st)
     for i in range(len(files)):
         cmd += ["-map", f"{i + 1}"]
-    cmd += ["-c", "copy"]
-    for j, st in enumerate(kept):
-        if plain and st.get("codec_name") != plain:
-            cmd += [f"-c:s:{j}", plain]
-        if files:
-            cmd += [f"-disposition:s:{j}", "-default"]
+    cmd += ["-c", "copy", *sub_codecs]
+    for j in range(kept if files else 0):
+        cmd += [f"-disposition:s:{j}", "-default"]
     for i, track in enumerate(files):
-        idx = len(kept) + i
+        idx = kept + i
         code, title = langs[track]
         cmd += [f"-c:s:{idx}", plain or "ass", f"-metadata:s:s:{idx}", f"language={code}",
                 f"-metadata:s:s:{idx}", f"title={title}", f"-metadata:s:s:{idx}", f"handler_name={title}",
@@ -655,6 +673,44 @@ def mux(media, out, info, files=None, langs=None, report=core.progress):
     if _ffmpeg(cmd, duration(info), "embedding" if files else "copying", report):
         out.unlink(missing_ok=True)
         raise SystemExit(f"ffmpeg failed to write {out}")
+
+
+def chapters_of(info):
+    """The chapters ffprobe found, each with a title ("" if it has none)."""
+    return [{**c, "title": c.get("tags", {}).get("title", "")} for c in info.get("chapters", [])]
+
+
+def write_chapters(path, chapters):
+    """An FFMETADATA file of chapters: an input for ffmpeg's -map_chapters, or mpv's
+    --chapters-file."""
+    out = [";FFMETADATA1"]
+    for c in chapters:
+        out += ["[CHAPTER]", f"TIMEBASE={c['time_base']}", f"START={c['start']}", f"END={c['end']}"]
+        if c["title"]:
+            out.append("title=" + re.sub(r"([=;#\\\n])", r"\\\1", c["title"]))
+    Path(path).write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+def translate_chapters(cfg, port, chapters, how, report=core.progress):
+    """chapters with their titles translated where they need it. how: "translation" (just the
+    translation) or "combined" ("Translation (Source)")."""
+    skip = set(cfg["translate"]["skip_languages"])
+    todo = [i for i, c in enumerate(chapters) if core.wants_translation(c["title"], skip)]
+    log(f"translating {len(todo)} chapter title{'s' * (len(todo) != 1)}")
+    tr = core.ListTranslator(cfg, port, "chapters", cfg["video"]["chapters_system"], core.SUBTITLE_SLOT)
+    try:
+        got = tr.translate([chapters[i]["title"] for i in todo],
+                           lambda n: report(n / len(todo), f"translating chapters, {n} of {len(todo)}"))
+    except OSError as e:
+        log("chapter translation failed:", e)
+        return chapters
+    out = [dict(c) for c in chapters]
+    for i, t in zip(todo, got):
+        if t:
+            src = chapters[i]["title"]
+            out[i]["title"] = t if how == "translation" else f"{t} ({src})"
+            log(f"  {src} -> {out[i]['title']}")
+    return out
 
 
 def _runaway(out, first):
@@ -671,6 +727,8 @@ def _runaway(out, first):
 REFINE_COST = 1.3
 # Seconds per second of media that embedding and burning take, until a run of them is timed.
 OUTPUT_PACE = {"embed": 0.01, "burn": 0.5}
+# Rough seconds a chapter title takes to translate, for sharing out the progress bar.
+CHAPTER_SECS = 0.5
 
 
 def refine(translator, lines, cfg, report=core.progress):
@@ -709,9 +767,10 @@ def _lang(code):
     return LANGS.get(code, ("und", code.upper() if code else "Original"))
 
 
-def run(cfg, mode, media, output, track, fmt=None, engine=None, cancel=None):
-    """engine: a loaded core.Engine to use instead of loading one. cancel: an Event that stops
-    the job as soon as it's set (SystemExit("cancelled"))."""
+def run(cfg, mode, media, output, track, fmt=None, chapters=None, engine=None, cancel=None):
+    """mode: what --video-subs does; track, fmt, chapters: --video-subs-track, --video-subs-format,
+    --video-chapters, or None for the config's. engine: a loaded core.Engine to use instead of
+    loading one. cancel: an Event that stops the job as soon as it's set (SystemExit("cancelled"))."""
     global _cancel
     _cancel = cancel
     done = threading.Event()
@@ -727,14 +786,32 @@ def run(cfg, mode, media, output, track, fmt=None, engine=None, cancel=None):
                     return
         threading.Thread(target=watch, daemon=True).start()
     try:
-        _run_job(cfg, mode, media, output, track, fmt, engine, running)
+        with tempfile.TemporaryDirectory(prefix="sublay-") as tmp:
+            _run_job(cfg, mode, media, output, track, fmt, chapters, engine, running, Path(tmp))
     finally:
         core.progress(None)
         done.set()
         _cancel = None
 
 
-def _run_job(cfg, mode, media, output, track, fmt, engine, running):
+def chapters_how(cfg, mode, track, how):
+    """What --video-chapters (how, None for the config's) comes to for --video-subs mode and
+    --video-subs-track track: "no", "translation" or "combined"."""
+    s = cfg["video"]
+    how = how or s["chapters"]
+    if how != "auto":
+        return how
+    if not cfg["translate"]["enabled"]:
+        return "no"
+    return "translation" if mode != "no" and (track or s["subs_track"]) == "translation" else "combined"
+
+
+def _share(at, this, rest):
+    """Where a step taking this seconds ends on a bar at at, with rest seconds after it."""
+    return at + (1 - at) * this / (this + rest) if this + rest else 1
+
+
+def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
     media = Path(media)
     if not media.is_file():
         raise SystemExit(f"no such file: {media}")
@@ -757,11 +834,51 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
         raise SystemExit(f"{out} needs an extension, for the container to write")
     if out and out.resolve() == media.resolve():
         raise SystemExit("output would overwrite the input")
-    if mode == "no":
+
+    how = chapters_how(cfg, mode, track, how)
+    if how != "no" and not translating:
+        raise SystemExit(f"--video-chapters {how} needs translation, which is disabled")
+    chapters = chapters_of(info)
+    skip = set(cfg["translate"]["skip_languages"])
+    if how != "no" and not any(core.wants_translation(c["title"], skip) for c in chapters):
+        log("no chapter titles to translate" if chapters else "no chapters")
+        how = "no"
+    # Translated chapters go into the output video, or next to the input without one.
+    sidecar = media.with_name(f"{media.stem}.chapters.txt")
+    chapter_secs = CHAPTER_SECS * len(chapters) if how != "no" else 0
+    dur = duration(info)
+    # Writing a video: burning, or copying the input with or without subtitles added.
+    step = "burn" if mode == "burn" else "embed" if out else None
+    output_secs = config.pace(step, OUTPUT_PACE[step]) * dur if step and dur else 0
+
+    chapter_file = None
+
+    def put_chapters(port, at):
+        """Translates the chapters on the llama-server on port, as the bar goes from at."""
+        nonlocal chapter_file
+        end = _share(at, chapter_secs, output_secs)
+        new = translate_chapters(cfg, port, chapters, how, _span(at, end))
+        chapter_file = tmp / "chapters.txt" if out else sidecar
+        write_chapters(chapter_file, new)
         if not out:
-            raise SystemExit("nothing to do: no subtitles and no output video")
-        mux(media, out, info)
-        log(f"wrote {out}")
+            log(f"wrote {sidecar}")
+        return end
+
+    if mode == "no":
+        if how == "no" and not out:
+            raise SystemExit("nothing to do: no subtitles, no chapters to translate and no output video")
+        at = 0
+        if how != "no":
+            server = engine.server if engine else core.LlamaServer(cfg, cfg["translate"]["models"][
+                cfg["translate"]["model"]])
+            try:
+                _check()
+                at = put_chapters(server.port, 0)
+            finally:
+                if not engine:
+                    server.stop()
+        if out:
+            _write_video(mode, cfg, media, out, info, {}, None, chapter_file, step, dur, at)
         return
 
     track = track or s["subs_track"] or ("combined" if mode == "burn" else "all")
@@ -791,12 +908,8 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
         lines = sum(1 for l in sink.lines.values() if l.src) * sink.duration / sink.heard
         return tr.final_secs / tr.final_n * lines * REFINE_COST
 
-    dur = duration(info)
-    # Writing a video: burning, or copying the input with or without subtitles added.
-    step = "burn" if mode == "burn" else "embed" if out else None
-    output_secs = config.pace(step, OUTPUT_PACE[step]) * dur if step and dur else 0
     # One bar for the whole job: each step's share is its expected time.
-    sink.later = lambda: second_pass() + output_secs
+    sink.later = lambda: second_pass() + chapter_secs + output_secs
     try:
         _check()
         pipeline.start()
@@ -805,15 +918,22 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
         lines = sorted((l for l in sink.lines.values() if l.src), key=lambda l: l.start)
         at = sink.overall
         if refining and lines:
-            later = second_pass()
-            end = at + (1 - at) * later / (later + output_secs) if later + output_secs else 1
+            end = _share(at, second_pass(), chapter_secs + output_secs)
             refine(tr, lines, cfg, _span(at, end))
             at = end
+        _check()
+        if how != "no":
+            at = put_chapters(pipeline.server.port, at)
     finally:
         pipeline.stop()
     _check()
     if not lines:
-        raise SystemExit("no speech found")
+        if not chapter_file or mode == "burn":
+            raise SystemExit("no speech found")
+        log("no speech found, so just the chapters")
+        if out:
+            _write_video(mode, cfg, media, out, info, {}, None, chapter_file, step, dur, at)
+        return
 
     cues = build_cues(lines, s)
     src_lang = collections.Counter(l.lang for l in lines).most_common(1)[0][0]
@@ -836,23 +956,28 @@ def _run_job(cfg, mode, media, output, track, fmt, engine, running):
             else:
                 (write_srt if fmt == "srt" else write_vtt)(path, cues, t)
             log(f"wrote {path}")
-        if not out:
-            return
-    with tempfile.TemporaryDirectory(prefix="sublay-") as tmp:
-        styled = mode == "burn" or out.suffix.lower() in MATROSKA
-        files = {}
-        # File mode's video is the input as it is; its subtitles went to files above.
-        for t in tracks if mode != "file" else ():
-            files[t] = Path(tmp) / f"{t}.{'ass' if styled else 'srt'}"
-            if styled:
-                write_ass(files[t], cues, t, cfg, size, langs[t][1])
-            else:
-                write_srt(files[t], cues, t)
-        began = time.monotonic()
-        if mode == "burn":
-            burn(cfg, media, files[tracks[0]], out, info, _span(at, 1))
+        if out:
+            _write_video(mode, cfg, media, out, info, {}, None, chapter_file, step, dur, at)
+        return
+    styled = mode == "burn" or out.suffix.lower() in MATROSKA
+    files = {}
+    for t in tracks:
+        files[t] = tmp / f"{t}.{'ass' if styled else 'srt'}"
+        if styled:
+            write_ass(files[t], cues, t, cfg, size, langs[t][1])
         else:
-            mux(media, out, info, files, langs, _span(at, 1))
-        if dur:
-            config.save_pace(step, (time.monotonic() - began) / dur)
+            write_srt(files[t], cues, t)
+    _write_video(mode, cfg, media, out, info, files, langs, chapter_file, step, dur, at)
+
+
+def _write_video(mode, cfg, media, out, info, files, langs, chapters, step, dur, at):
+    """Burns files' one track into media, or copies it with files added, into out; timed for
+    the progress bar of the next run."""
+    began = time.monotonic()
+    if mode == "burn":
+        burn(cfg, media, files[next(iter(files))], out, info, chapters, _span(at, 1))
+    else:
+        mux(media, out, info, files, langs, chapters, _span(at, 1))
+    if dur:
+        config.save_pace(step, (time.monotonic() - began) / dur)
     log(f"wrote {out}")

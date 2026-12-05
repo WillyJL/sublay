@@ -51,6 +51,11 @@ def main():
                             "else all, or combined for burn")
     video.add_argument("--video-subs-format", choices=["ass", "srt", "vtt"],
                        help="file format for --video-subs file; default from config, else ass")
+    video.add_argument("--video-chapters", choices=["no", "auto", "translation", "combined"],
+                       help="translate chapter titles, into the output video if there is one, else "
+                            "MEDIA.chapters.txt: just the translation, combined as \"Translation (Source)\", "
+                            "or auto: translation when the subtitles are, else combined (always with "
+                            "--video-subs no); default from config, else auto")
 
     img = ap.add_argument_group("--image options")
     img.add_argument("--image-inpaint", choices=["auto", "fill", "lama"],
@@ -74,7 +79,12 @@ def main():
     if args.video_subs_track and args.video_subs == "no":
         ap.error("--video-subs-track doesn't apply to --video-subs no")
     # Nothing to transcribe or translate: no models, live mode or instance lock needed.
-    copy_only = args.video is not None and args.video_subs == "no"
+    if args.video is not None and args.video_subs == "no":
+        from modules import video
+        translating = cfg["translate"]["enabled"] and not args.no_translate
+        copy_only = not translating or video.chapters_how(cfg, "no", None, args.video_chapters) == "no"
+    else:
+        copy_only = False
 
     core.DEBUG = args.debug
     if args.image is not None:
@@ -105,6 +115,7 @@ def main():
             control.run_video(cfg["live"]["port"], {
                 "media": args.video, "output": args.output, "subs": args.video_subs,
                 "subs_track": args.video_subs_track, "subs_format": args.video_subs_format,
+                "chapters": args.video_chapters,
                 "profile": args.profile or "",
                 **{k: v for k, v in overrides.items() if not k.startswith("live_")}})
             return
@@ -119,7 +130,7 @@ def main():
     from modules import video
     core.progress_taps.append(core.draw_bar)
     video.run(cfg, args.video_subs or "file", args.video, args.output, args.video_subs_track,
-              args.video_subs_format)
+              args.video_subs_format, args.video_chapters)
 
 
 if __name__ == "__main__":

@@ -179,6 +179,14 @@ request = { chat_template_kwargs = { enable_thinking = false } }
 subs_track = ""
 # --video-subs file format: "ass" (styled), "srt" or "vtt". "" = ass.
 subs_format = "vtt"
+# --video-chapters: chapter titles "translation", "combined" ("Translation (Source)"), "no" (as
+# they are), or "auto": translation when the subtitles are just the translation, else combined.
+# They go into the output video if there is one, else next to the input as MEDIA.chapters.txt
+# (FFMETADATA: mpv --chapters-file, or ffmpeg -i MEDIA -i MEDIA.chapters.txt -map_chapters 1).
+chapters = "auto"
+# For models without chapters_system / chapters_prompt of their own (like image_system and
+# image_prompt under [image]).
+chapters_system = "You translate the chapter titles of a video into natural, idiomatic English. The user sends a numbered list of titles in order; reply with the same numbers, one translated title per line, nothing else. Keep names consistent, keep colloquialisms, slang and vulgarity as they are; never soften, censor, or comment. Keep each title about as short as the original."
 # Only used to tag tracks; the translation prompts decide the actual language.
 translation_language = "en"
 # Lines longer than this (seconds, or characters with CJK counting double) are split into

@@ -836,10 +836,10 @@ class LlamaServer:
 
 
 # Subtitles keep their own llama-server slot, so its prompt cache survives image jobs.
+SUBTITLE_SLOT = 0
 # List translations (images, chapters) are cut into requests of at most this many source
 # characters, so a page plus the subtitles' prompt fit in the shared context together.
 LIST_CHUNK_CHARS = 600
-SUBTITLE_SLOT = 0
 
 
 class Translator(threading.Thread):
