@@ -8,15 +8,24 @@ def main():
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("-p", "--profile")
     cfg = config.load(pre.parse_known_args()[0].profile)
-    ap = argparse.ArgumentParser(description="Live or offline subtitles and translation, fully local.")
+    ap = argparse.ArgumentParser(description="Live or offline subtitles and translation, fully local. "
+                                             "[Bracketed] choices are what applies without the option, "
+                                             "from config.toml and the profile.")
+
+    def choices(names, active):
+        return {"choices": names, "metavar": "{" + ",".join(f"[{n}]" if n == active else n for n in names) + "}"}
+
+    vc = cfg["video"]
 
     shared = ap.add_argument_group("shared options")
     shared.add_argument("-p", "--profile", help="merge profiles/PROFILE.toml over config.toml")
-    shared.add_argument("--stt", help=f"one of {list(k for k in cfg['stt']['models'] if k != cfg['vad']['model'])}")
+    shared.add_argument("--stt", **choices([k for k in cfg["stt"]["models"] if k != cfg["vad"]["model"]],
+                                           cfg["stt"]["model"]), help="speech-to-text model")
     shared.add_argument("--stt-context", metavar="TEXT", help="describe the audio to the STT (overrides stt.context)")
     shared.add_argument("--stt-vocabulary", metavar="TERMS",
                         help="comma-separated terms to bias the STT towards (overrides stt.vocabulary)")
-    shared.add_argument("--translator", help=f"one of {list(cfg['translate']['models'])}")
+    shared.add_argument("--translator", **choices(list(cfg["translate"]["models"]), cfg["translate"]["model"]),
+                        help="translation model")
     shared.add_argument("--no-translate", action="store_true")
     shared.add_argument("--split", action="store_true", help="transcribe left and right channels separately")
     shared.add_argument("-v", "--verbose", action="store_true", help="show native logs")
@@ -40,32 +49,33 @@ def main():
     live.add_argument("--live-no-partial", action="store_true", help="don't translate in-progress lines")
 
     video = ap.add_argument_group("--video options")
-    video.add_argument("--video-subs", choices=["no", "file", "embed", "burn"],
-                       help="no: no subtitles, no transcription; file: write subtitle files (default), next "
+    video.add_argument("--video-subs", **choices(["no", "file", "embed", "burn"], "file"),
+                       help="no: no subtitles, no transcription; file: write subtitle files, next "
                             "to -o's video if given, else MEDIA; embed: copy MEDIA with subtitle tracks added; "
                             "burn: re-encode MEDIA's video with subtitles rendered in")
     shared.add_argument("-o", "--output", "--video-output", "--image-output", metavar="PATH",
                         help="--video: the output video, always a video whatever --video-subs is (default "
                              "MEDIA.subbed.EXT for embed, MEDIA.burned.EXT for burn, none otherwise), in the "
                              "container its extension names; --image: write the translated image here (PNG)")
-    video.add_argument("--video-subs-track", choices=["translation", "source", "combined", "all"],
-                       help="what to write, embed or burn (all: every track, not for burn); default from config, "
-                            "else all, or combined for burn")
-    video.add_argument("--video-subs-format", choices=["ass", "srt", "vtt"],
-                       help="file format for --video-subs file; default from config, else ass")
-    video.add_argument("--video-chapters", choices=["no", "auto", "translation", "combined"],
+    video.add_argument("--video-subs-track", **choices(["translation", "source", "combined", "all"],
+                                                       vc["subs_track"] or "all"),
+                       help="what to write, embed or burn (all: every track, not for burn)"
+                            + ("" if vc["subs_track"] else "; combined when burning"))
+    video.add_argument("--video-subs-format", **choices(["ass", "srt", "vtt"], vc["subs_format"] or "ass"),
+                       help="file format for --video-subs file")
+    video.add_argument("--video-chapters", **choices(["no", "auto", "translation", "combined"], vc["chapters"]),
                        help="translate chapter titles, into the output video if there is one, else "
                             "MEDIA.chapters.txt: just the translation, combined as \"Translation (Source)\", "
                             "or auto: translation when the subtitles are, else combined (always with "
-                            "--video-subs no); default from config, else auto")
+                            "--video-subs no)")
     video.add_argument("--video-chapters-context", type=int, metavar="N",
                        help="show the model the first N lines said in each chapter (with --video-subs no, "
-                            "from subtitles next to or in MEDIA), 0 = off; default from config")
+                            f"from subtitles next to or in MEDIA), 0 = off; [{vc['chapters_context']}]")
 
     img = ap.add_argument_group("--image options")
-    img.add_argument("--image-inpaint", choices=["auto", "fill", "lama"],
+    img.add_argument("--image-inpaint", **choices(["auto", "fill", "lama"], cfg["image"]["inpaint"]),
                      help="how text is erased: auto (LaMa on busy backgrounds, if fetched), fill (never LaMa) or "
-                          "lama (LaMa everywhere); default from config ([image] inpaint)")
+                          "lama (LaMa everywhere)")
     args = ap.parse_args()
 
     def used(prefix):
