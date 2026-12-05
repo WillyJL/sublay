@@ -78,6 +78,7 @@ above). After transcribing, every line is retranslated knowing the lines that fo
 ./sublay.py --video clip.mp4 --video-subs burn     # clip.burned.mp4 with the combined track
 ./sublay.py --video clip.mkv --video-subs no -o clip.mp4  # no subtitles, just clip.mp4
 ./sublay.py --video clip.mkv --video-subs no       # just the chapter titles, in clip.chapters.txt
+./sublay.py --video talk.mp3 -o talk.mp4           # talk.*.vtt and talk.mp4, the cover art as picture
 ```
 
 `-o` is always the output video, whatever `--video-subs` is: subtitle files are named after it
@@ -86,7 +87,13 @@ and it's written too, a copy of the input (`file`, `no`), with subtitle tracks a
 `clip.burned.mkv`, and `file` writes no video. The container is the one `-o`'s extension names:
 streams are copied as they are, except subtitle tracks MP4/MOV/WebM can't hold, which turn
 plain (or are dropped when they're images, like PGS), and attachments outside Matroska. Video
-and audio are never re-encoded for a container (WebM needs VP8/VP9/AV1 and Vorbis/Opus).
+is never re-encoded for a container (WebM needs VP8/VP9/AV1); audio is when the container can't
+hold it (to AAC, or Opus for WebM).
+
+Audio files (MP3, M4A, FLAC, WAV, …) work the same way. The video for them is made from their
+cover art (scaled to 540–1080 lines) or, without one, black at 1080p, at 10 frames a second.
+Without `-o`, `embed` writes `talk.subbed.mkv` and `burn` `talk.burned.mp4`; `-o` can't be an
+audio-only format.
 
 Chapter titles are translated too (`--video-chapters`): by default (`auto`) just the
 translation when the subtitles are just the translation, else combined as

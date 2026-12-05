@@ -33,6 +33,17 @@ MATROSKA = {".mkv", ".mka", ".mks", ".mk3d"}
 UNSTYLED = {".mp4": "mov_text", ".m4v": "mov_text", ".mov": "mov_text", ".webm": "webvtt"}
 # Subtitle codecs that convert to those; image-based ones (PGS, DVD, DVB) don't.
 TEXT_SUBS = {"ass", "ssa", "subrip", "srt", "webvtt", "mov_text", "text", "microdvd", "subviewer"}
+# Audio codecs containers other than Matroska hold, and what others are converted to there.
+AUDIO_CODECS = {
+    **dict.fromkeys((".mp4", ".m4v", ".mov"), ({"aac", "mp3", "alac", "flac", "opus", "ac3", "eac3"}, "aac")),
+    ".webm": ({"opus", "vorbis"}, "libopus"),
+}
+# -o is always a video; these only hold audio.
+AUDIO_ONLY = {".mp3", ".m4a", ".m4b", ".aac", ".flac", ".ogg", ".oga", ".opus", ".wav", ".wma", ".mka"}
+# A video made for an audio file: its cover art scaled to between these many lines, or black
+# at the larger, with this many frames a second (how finely burned-in subtitles are timed).
+STILL_HEIGHT = (540, 1080)
+STILL_FPS = 10
 
 SOFTWARE = {
     "h264": ["libx264", "-preset", "medium"],
@@ -566,6 +577,8 @@ def burn(cfg, media, ass, out, info, chapters=None, report=core.progress):
     """chapters: an FFMETADATA file whose chapters replace media's."""
     b = cfg["video"]["burn"]
     v = video_stream(info)
+    if not v:
+        return _burn_still(media, ass, out, info, chapters, report)
     codec, pix = v["codec_name"], v.get("pix_fmt", "yuv420p")
     rate = video_bitrate(info, v)
     size = burn_size(v, b)
@@ -581,7 +594,8 @@ def burn(cfg, media, ass, out, info, chapters=None, report=core.progress):
         maps += ["-map_chapters", "1"]
     if out.suffix.lower() in MATROSKA:
         maps += ["-map", "0:t?"]
-    tail = ["-c:a", "copy", "-c:s", "copy", *sub_codecs, "-fps_mode", "passthrough", str(out)]
+    tail = ["-c:a", "copy", *_carried_audio(info, out), "-c:s", "copy", *sub_codecs, "-fps_mode", "passthrough",
+            str(out)]
     with tempfile.TemporaryDirectory(prefix="sublay-") as tmp:
         refs = None
         if b["vmaf"] and _has_vmaf():
@@ -622,6 +636,47 @@ def burn(cfg, media, ass, out, info, chapters=None, report=core.progress):
     raise SystemExit("ffmpeg failed to burn in subtitles")
 
 
+def _carried_audio(info, out):
+    """The -c:a arguments that convert media's audio tracks out's container can't hold."""
+    allowed, codec = AUDIO_CODECS.get(out.suffix.lower(), (None, None))
+    audio = [st for st in info["streams"] if st["codec_type"] == "audio"]
+    return [arg for j, st in enumerate(audio) if allowed and st.get("codec_name") not in allowed
+            for arg in (f"-c:a:{j}", codec)]
+
+
+def still_size(info):
+    """The size of the video made for an audio file (see STILL_HEIGHT)."""
+    lo, hi = STILL_HEIGHT
+    cover = next((st for st in info["streams"] if st.get("disposition", {}).get("attached_pic")), None)
+    if not cover:
+        return round(hi * 16 / 9 / 2) * 2, hi
+    w, h = cover["width"], cover["height"]
+    height = min(max(h, lo), hi)
+    return round(w * height / h / 2) * 2, round(height / 2) * 2
+
+
+def _still(media, info, out, tmp):
+    """For an audio file: (ffmpeg input args, filter to apply, encoder args) that make a video of
+    its cover art, or black without one, as long as it."""
+    cover = next((st for st in info["streams"] if st.get("disposition", {}).get("attached_pic")), None)
+    w, h = still_size(info)
+    pic = Path(tmp) / "cover.png"
+    if cover and _run(["ffmpeg", "-v", "error", "-y", "-i", str(media), "-map", f"0:{cover['index']}",
+                       "-frames:v", "1", str(pic)]).returncode == 0:
+        log(f"making the video from the cover art, {w}x{h}")
+        source = ["-loop", "1", "-framerate", str(STILL_FPS), "-i", str(pic)]
+    else:
+        log(f"making the video black, {w}x{h}")
+        source = ["-f", "lavfi", "-i", f"color=black:s={w}x{h}:r={STILL_FPS}"]
+    vf = f"scale={w}:{h}:flags=lanczos,setsar=1,format=yuv420p"
+    if out.suffix.lower() == ".webm":
+        enc = ["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "8"]
+    else:
+        enc = ["-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-crf", "20"]
+    dur = duration(info)
+    return source, vf, enc + (["-t", f"{dur:.3f}"] if dur else ["-shortest"])
+
+
 def _carried_subs(info, out):
     """The -map and -c:s arguments that carry media's subtitle tracks into out, and how many
     there are: converted where out's container can't hold them as they are (MP4/MOV/WebM),
@@ -641,11 +696,26 @@ def _carried_subs(info, out):
     return maps, codecs, n
 
 
-def mux(media, out, info, files=None, langs=None, chapters=None, report=core.progress):
+def _burn_still(media, ass, out, info, chapters, report):
+    """burn() for an audio file: its still video made with the subtitles drawn in."""
+    with tempfile.TemporaryDirectory(prefix="sublay-") as tmp:
+        source, vf, enc = _still(media, info, out, tmp)
+        sub_maps, sub_codecs, _ = _carried_subs(info, out)
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(media),
+               *(["-i", str(chapters)] if chapters else []), *source,
+               *(["-map_chapters", "1"] if chapters else []), "-map", f"{1 + bool(chapters)}:v", "-map", "0:a?", *sub_maps, "-vf", f"{vf},subtitles={ass}", *enc,
+               "-c:a", "copy", *_carried_audio(info, out), "-c:s", "copy", *sub_codecs, str(out)]
+        if _ffmpeg(cmd, duration(info), "burning", report):
+            out.unlink(missing_ok=True)
+            raise SystemExit("ffmpeg failed to burn in subtitles")
+
+
+def mux(media, out, info, files=None, langs=None, chapters=None, tmp=None, report=core.progress):
     """Copies media's streams into out, with files ({track: subtitle file}) added as subtitle
     tracks tagged langs[track] = (code, title), and chapters (an FFMETADATA file) replacing
     media's. Subtitles out's container can't hold as they are are converted, or dropped if
-    they're images; so are attachments outside Matroska."""
+    they're images; so are attachments outside Matroska, and audio is converted. An audio file
+    gets a video of its cover art or black (made in tmp)."""
     files = files or {}
     suffix = out.suffix.lower()
     plain = UNSTYLED.get(suffix)
@@ -653,14 +723,22 @@ def mux(media, out, info, files=None, langs=None, chapters=None, report=core.pro
     for path in files.values():
         cmd += ["-i", str(path)]
     if chapters:
-        cmd += ["-i", str(chapters), "-map_chapters", str(len(files) + 1)]
+        cmd += ["-i", str(chapters)]
+    still = None if video_stream(info) else _still(media, info, out, tmp)
+    if still:
+        cmd += still[0]
+    if chapters:
+        cmd += ["-map_chapters", str(len(files) + 1)]
     sub_maps, sub_codecs, kept = _carried_subs(info, out)
     cmd += ["-map", "0", "-map", "-0:s?", "-map", "-0:d?", *sub_maps]
+    if still:
+        # The cover art is in the picture now, not a stream of its own.
+        cmd += ["-map", "-0:v?", "-map", f"{len(files) + bool(chapters) + 1}:v", "-vf", still[1]]
     if suffix not in MATROSKA:
         cmd += ["-map", "-0:t?"]
     for i in range(len(files)):
         cmd += ["-map", f"{i + 1}"]
-    cmd += ["-c", "copy", *sub_codecs]
+    cmd += ["-c", "copy", *sub_codecs, *_carried_audio(info, out), *(still[2] if still else [])]
     for j in range(kept if files else 0):
         cmd += [f"-disposition:s:{j}", "-default"]
     for i, track in enumerate(files):
@@ -789,7 +867,7 @@ def _runaway(out, first):
 # lengthens the prompt).
 REFINE_COST = 1.3
 # Seconds per second of media that embedding and burning take, until a run of them is timed.
-OUTPUT_PACE = {"embed": 0.01, "burn": 0.5}
+OUTPUT_PACE = {"embed": 0.01, "burn": 0.5, "still": 0.05}
 # Rough seconds a chapter title takes to translate, for sharing out the progress bar.
 CHAPTER_SECS = 0.5
 
@@ -883,14 +961,16 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
     info = probe(media)
     v = video_stream(info)
     out = Path(output) if output else None
+    # An audio file's video is a still picture: embedded subtitles keep their style in Matroska,
+    # burned ones play anywhere in MP4.
     if mode == "embed":
-        out = out or media.with_name(f"{media.stem}.subbed{media.suffix}")
+        out = out or media.with_name(f"{media.stem}.subbed{media.suffix if v else '.mkv'}")
         if out.suffix.lower() not in MATROSKA and out.suffix.lower() not in UNSTYLED:
             raise SystemExit(f"can't embed subtitles in {out.suffix or 'that'}; use .mkv, .mp4, .mov or .webm")
     elif mode == "burn":
-        if not v:
-            raise SystemExit(f"{media} has no video to burn subtitles into")
-        out = out or media.with_name(f"{media.stem}.burned{media.suffix}")
+        out = out or media.with_name(f"{media.stem}.burned{media.suffix if v else '.mp4'}")
+    if out and out.suffix.lower() in AUDIO_ONLY:
+        raise SystemExit(f"-o is the output video, and {out.suffix} only holds audio")
     if out and not out.parent.is_dir():
         raise SystemExit(f"no such directory: {out.parent}")
     if out and not out.suffix:
@@ -910,8 +990,9 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
     sidecar = media.with_name(f"{media.stem}.chapters.txt")
     chapter_secs = CHAPTER_SECS * len(chapters) if how != "no" else 0
     dur = duration(info)
-    # Writing a video: burning, or copying the input with or without subtitles added.
-    step = "burn" if mode == "burn" else "embed" if out else None
+    # Writing a video: burning, copying the input with or without subtitles added, or making one
+    # for an audio file.
+    step = None if not out else "still" if not v else "burn" if mode == "burn" else "embed"
     output_secs = config.pace(step, OUTPUT_PACE[step]) * dur if step and dur else 0
 
     chapter_file = None
@@ -944,7 +1025,7 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
                 if not engine:
                     server.stop()
         if out:
-            _write_video(mode, cfg, media, out, info, {}, None, chapter_file, step, dur, at)
+            _write_video(mode, cfg, media, out, info, {}, None, chapter_file, step, dur, at, tmp)
         return
 
     track = track or s["subs_track"] or ("combined" if mode == "burn" else "all")
@@ -998,7 +1079,7 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
             raise SystemExit("no speech found")
         log("no speech found, so just the chapters")
         if out:
-            _write_video(mode, cfg, media, out, info, {}, None, chapter_file, step, dur, at)
+            _write_video(mode, cfg, media, out, info, {}, None, chapter_file, step, dur, at, tmp)
         return
 
     cues = build_cues(lines, s)
@@ -1006,7 +1087,7 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
     (src_code, src_name), (tr_code, tr_name) = _lang(src_lang), _lang(s["translation_language"])
     langs = {"source": (src_code, src_name), "translation": (tr_code, tr_name),
              "combined": ("mul", f"{tr_name} + {src_name}")}
-    size = (v["width"], v["height"]) if v else (1920, 1080)
+    size = (v["width"], v["height"]) if v else still_size(info)
 
     if mode == "file":
         # Named like video.eng.ass / video.jpn.ass / video.mul.ass, which media servers match to
@@ -1023,7 +1104,7 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
                 (write_srt if fmt == "srt" else write_vtt)(path, cues, t)
             log(f"wrote {path}")
         if out:
-            _write_video(mode, cfg, media, out, info, {}, None, chapter_file, step, dur, at)
+            _write_video(mode, cfg, media, out, info, {}, None, chapter_file, step, dur, at, tmp)
         return
     styled = mode == "burn" or out.suffix.lower() in MATROSKA
     files = {}
@@ -1033,17 +1114,17 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
             write_ass(files[t], cues, t, cfg, size, langs[t][1])
         else:
             write_srt(files[t], cues, t)
-    _write_video(mode, cfg, media, out, info, files, langs, chapter_file, step, dur, at)
+    _write_video(mode, cfg, media, out, info, files, langs, chapter_file, step, dur, at, tmp)
 
 
-def _write_video(mode, cfg, media, out, info, files, langs, chapters, step, dur, at):
+def _write_video(mode, cfg, media, out, info, files, langs, chapters, step, dur, at, tmp):
     """Burns files' one track into media, or copies it with files added, into out; timed for
     the progress bar of the next run."""
     began = time.monotonic()
     if mode == "burn":
         burn(cfg, media, files[next(iter(files))], out, info, chapters, _span(at, 1))
     else:
-        mux(media, out, info, files, langs, chapters, _span(at, 1))
+        mux(media, out, info, files, langs, chapters, tmp, _span(at, 1))
     if dur:
         config.save_pace(step, (time.monotonic() - began) / dur)
     log(f"wrote {out}")

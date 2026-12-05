@@ -25,7 +25,9 @@ def main():
     modes = ap.add_argument_group("modes")
     mode = modes.add_mutually_exclusive_group()
     mode.add_argument("--live", action="store_true", help="live subtitles of system audio in an overlay (default)")
-    mode.add_argument("--video", metavar="MEDIA", help="subtitle a media file offline (see --video-subs)")
+    mode.add_argument("--video", metavar="MEDIA",
+                      help="subtitle a video or audio file offline (see --video-subs); an audio file's video, "
+                           "when one is written, is its cover art or black")
     mode.add_argument("--image", metavar="SRC",
                       help="translate the text in an image: a file, - for stdin, clip for the clipboard, or "
                            "region to select part of the screen; "
