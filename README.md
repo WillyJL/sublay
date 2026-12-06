@@ -59,11 +59,13 @@ being heard, the VAD's state and the translation context are forgotten) and *Spl
 (like `--split`; kept when switching profiles).
 
 `--video` hands its job to a running live mode instead of loading the models a second time. Live
-mode queues it, loads the profile and models it asks for (pausing listening meanwhile), and
-the command prints the job's log as it goes; Ctrl+C cancels the job. Jobs for the models
-already loaded go first, as long as no job for other models was waiting before them. After
-the last one live mode keeps those models, and listening paused, a while (`[live] grace_secs`)
-in case more come, then goes back to what it had loaded, or to nothing.
+mode queues it, loads the profile and models it asks for, and the command prints the job's log
+as it goes; Ctrl+C cancels the job. While the profile picked in the tray is the job's, listening
+and images go on alongside it on the same models; otherwise listening is paused meanwhile and
+images are refused. Jobs for the models already loaded go first, as long as no job for other
+models was waiting before them. After the last one live mode keeps those models, and listening
+as it was, a while (`[live] grace_secs`) in case more come, then goes back to what it had
+loaded, or to nothing.
 
 ### Subtitling videos
 
@@ -138,8 +140,8 @@ their text, and text the OCR isn't sure about (most sound effects) is left alone
 ```
 
 With a live instance running, `--image` hands the image to it and returns at once, translated
-with the profile loaded there (and refused if there is none, or while another profile is
-loaded for a `--video` job); otherwise it starts llama-server itself, translates, and stops it
+with the profile loaded there (and refused if there is none, or while a `--video` job runs on
+another profile); otherwise it starts llama-server itself, translates, and stops it
 again. If another sublay holds the GPU (`--video`, or live mode loading a profile), it waits
 for it, and goes to live mode as soon as that answers.
 Bind these to keys in your desktop if you want shortcuts; sublay has no global keybinds.

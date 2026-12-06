@@ -538,6 +538,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
                 tip = f"sublay: {profile_name(st['active'])}{' (paused)' if st['paused'] else ''}"
                 if st["job"] is not None:
                     tip = f"sublay: {profile_name(st['active'])}, video job"
+                    if st["listening"]:
+                        tip += ", listening"
                     if st["queued"]:
                         tip += f" ({st['queued']} queued)"
                 elif st["busy"]:

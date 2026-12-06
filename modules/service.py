@@ -193,7 +193,7 @@ class Service(QtCore.QObject):
         """Why images can't be translated right now, or None. Under cv."""
         if self.state != "on":
             return "loading a profile" if self.state == "loading" else "no profile loaded"
-        if self._foreign():
+        if self._foreign() or (self.job is not None and self.job.profile != self.home.profile):
             return "busy with a video job on another profile"
         if not self.engine.server:
             return "translation is disabled in this profile"
@@ -293,7 +293,7 @@ class Service(QtCore.QObject):
                     if self.grace_until is not None:
                         # Kept for more jobs a while; a choice made in the tray meanwhile ends it.
                         left = self.grace_until - time.monotonic()
-                        if left > 0 and self.home.ident() + (self.home.paused,) == grace_home:
+                        if left > 0 and self._home_state() == grace_home:
                             self.cv.wait(left)
                             continue
                         self.grace_until = None
@@ -313,10 +313,11 @@ class Service(QtCore.QObject):
                 with self.cv:
                     self.job = None
                     idle = not self.jobs
-                    # Even on the user's own models: listening would start just to stop for the next job.
+                    # Even on the user's own models (unless already listening alongside the job):
+                    # listening would start just to stop for the next job.
                     if idle and self.grace > 0:
                         self.grace_until = time.monotonic() + self.grace
-                        grace_home = self.home.ident() + (self.home.paused,)
+                        grace_home = self._home_state()
                 self.changed.emit()
                 continue
             try:
@@ -331,14 +332,14 @@ class Service(QtCore.QObject):
                 self._unload()
             self.changed.emit()
 
-    def _go(self, home):
+    def _go(self, home, cfg=None):
         if home.profile is None:
             self._unload()
             return
         if self.live is not None and self.live_ident == home.ident():
             self._pause_live(home.paused)
             return
-        cfg = self._home_cfg(home)
+        cfg = cfg or self._home_cfg(home)
         self._stop_live()
         wanted = home.ident()
         if not self._ensure(cfg, home.profile, lambda: self.home.ident() != wanted):
@@ -406,27 +407,70 @@ class Service(QtCore.QObject):
         return True
 
     def _run_job(self, job):
-        """Runs on the job's models, with listening paused (the STT is shared)."""
+        """Runs on the job's models, on its own thread, while this one keeps listening going
+        alongside it when what the user chose is the job's profile, and paused otherwise."""
         core.log_taps.append(job.say)
         core.progress_taps.append(job.progress)
         try:
-            self._pause_live(True)
             if job.cancel.is_set() or not self._ensure(job.cfg, job.profile, job.cancel.is_set):
                 raise SystemExit("cancelled")
             log(f"video job {job.id} running on {profile_name(job.profile)}")
-            video.run(job.cfg, job.subs, job.media, job.output, job.subs_track, job.subs_format, job.chapters,
-                      engine=self.engine, cancel=job.cancel)
-            error = None
-        except SystemExit as e:
-            error = e.code if isinstance(e.code, str) else f"exit {e.code}" if e.code else None
-        except Exception as e:
-            error = str(e) or type(e).__name__
+            result = []
+
+            def work():
+                try:
+                    video.run(job.cfg, job.subs, job.media, job.output, job.subs_track, job.subs_format,
+                              job.chapters, engine=self.engine, cancel=job.cancel)
+                    error = None
+                except BaseException as e:
+                    error = _job_error(e)
+                finally:
+                    with self.cv:
+                        result.append(error)
+                        self.cv.notify_all()
+
+            threading.Thread(target=work, daemon=True).start()
+            self._follow_home(job, result)
+            error = result[0]
+        except BaseException as e:
+            error = _job_error(e)
         finally:
             core.log_taps.remove(job.say)
             core.progress_taps.remove(job.progress)
         log(f"video job {job.id} {'failed: ' + error if error else 'done'}")
         job.finish(error)
         malloc.trim()
+
+    def _follow_home(self, job, result):
+        """Until the job is done (result filled): listens as the user chose when that's the job's
+        profile on its models, so they're shared; pauses listening otherwise."""
+        seen = None
+        while True:
+            with self.cv:
+                self.cv.wait_for(lambda: result or (not self.quitting and self._home_state() != seen))
+                if result:
+                    return
+                seen = self._home_state()
+                home = Home(self.home.profile, dict(self.home.overrides), self.home.paused)
+                # The cached config the check was made on, so a profile edited meanwhile can't
+                # have _go switch models under the job.
+                cfg = self._home_config()
+                share = home.profile == job.profile and not self._foreign()
+            if share:
+                try:
+                    self._go(home, cfg)
+                except BaseException as e:
+                    msg = getattr(e, "code", None) if isinstance(e, SystemExit) else (str(e) or type(e).__name__)
+                    log(f"couldn't listen with {profile_name(home.profile)}: {msg}")
+                    with self.cv:
+                        self.error = f"couldn't listen with {profile_name(home.profile)}: {msg}"
+                    self._stop_live()
+            else:
+                self._pause_live(True)
+            self.changed.emit()
+
+    def _home_state(self):
+        return self.home.ident() + (self.home.paused,)
 
     def _close_engine(self):
         if self.engine is None:
@@ -462,6 +506,12 @@ class Service(QtCore.QObject):
             self.overlay.hide()
             self.overlay.deleteLater()
             self.overlay = None
+
+
+def _job_error(e):
+    if isinstance(e, SystemExit):
+        return e.code if isinstance(e.code, str) else f"exit {e.code}" if e.code else None
+    return str(e) or type(e).__name__
 
 
 def run(base_cfg, home):
