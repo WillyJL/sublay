@@ -5,6 +5,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 USER = Path(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) / "sublay"
+# What sublay writes for itself: state.toml, llama-server.log.
+STATE = Path(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")) / "sublay"
 # Where config.toml and profiles/ are read from, in order: later ones merge over earlier ones.
 DIRS = (ROOT, USER)
 
@@ -91,7 +93,7 @@ def apply(cfg, ov):
 
 
 def _state_path():
-    return USER / "state.toml"
+    return STATE / "state.toml"
 
 
 def _state():

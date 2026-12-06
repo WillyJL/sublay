@@ -51,7 +51,8 @@ icon. `-p` or any model option on the command line loads that setup at startup, 
 The icon is grey with nothing loaded, pulses in the colour it is changing to while loading or
 unloading, is yellow while listening, dimmed with a pause mark while paused, and blue while
 `--video` jobs run. Left-clicking it pauses or resumes listening, or, with nothing loaded, loads
-the profile last picked without listening yet (remembered in `~/.config/sublay/state.toml`).
+the profile last picked without listening yet (remembered in `~/.local/state/sublay/state.toml`,
+under `$XDG_STATE_HOME` if set).
 The menu also has *Translate clipboard image*, *Translate region…*, *Active* (unchecking it
 unloads the profile, checking it loads the last one, like clicking the icon), *Pause listening*
 (stops capturing audio altogether), *Reset listening* (starts over as if just launched: the line

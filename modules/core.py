@@ -18,7 +18,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
-from .config import ROOT
+from .config import ROOT, STATE
 os.environ.setdefault("TRANSCRIBE_LIBRARY", str(ROOT / "vendor/transcribe.cpp/build/src/libtranscribe.so"))
 # Keep game-only Vulkan layers out of the inference processes.
 os.environ.update(DISABLE_MANGOHUD="1", DISABLE_LSFGVK="1", DISABLE_LOW_LATENCY_LAYER="1")
@@ -804,14 +804,16 @@ class LlamaServer:
                "--device", srv["device"], "-ngl", str(srv["gpu_layers"]), "-c", str(srv["ctx"]),
                "-np", str(self.parallel), *(["--kv-unified"] if self.parallel > 1 else []),
                "--cache-ram", "0", *srv.get("extra_args", [])]
-        self.logf = open(ROOT / "llama-server.log", "w")
+        logf = STATE / "llama-server.log"
+        logf.parent.mkdir(parents=True, exist_ok=True)
+        self.logf = open(logf, "w")
         self.proc = subprocess.Popen(cmd, stdout=self.logf, stderr=subprocess.STDOUT)
         _servers.add(self)
-        log("starting llama-server (log: llama-server.log)")
+        log(f"starting llama-server (log: {logf})")
         try:
             while not self.healthy():
                 if self.proc.poll() is not None:
-                    sys.exit("llama-server exited, see llama-server.log")
+                    sys.exit(f"llama-server exited, see {logf}")
                 time.sleep(0.5)
         except BaseException:
             self.proc.terminate()

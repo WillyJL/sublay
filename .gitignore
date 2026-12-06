@@ -1,5 +1,4 @@
 .venv/
 vendor/
 models/
-llama-server.log
 __pycache__/
