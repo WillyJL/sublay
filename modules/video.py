@@ -1,5 +1,6 @@
 """Offline subtitling: run a media file through the pipeline, then write, embed or burn subtitles."""
 import collections
+import dataclasses
 import glob
 import json
 import math
@@ -262,7 +263,10 @@ def _ass_text(text):
     return text.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}").replace("\n", "\\N")
 
 
-def write_ass(path, cues, track, cfg, size, title):
+def write_ass(path, cues, track, cfg, size, title, boxes=False):
+    """boxes: draw each paragraph's background as one rounded box (for burning, where the
+    fonts are known to be the ones libass lays the text out with here) instead of libass's own
+    square box per line, which overlap where lines meet and show darker there when translucent."""
     s, o = cfg["video"], cfg["overlay"]
     w, h = size
     # Sizes in [video] are for 1080 lines; libass scales to the actual video.
@@ -270,31 +274,120 @@ def write_ass(path, cues, track, cfg, size, title):
     res_x = round(res_y * w / h)
     margin = round(res_x * (1 - s["width"]) / 2)
     bg = ass_color(o["background"])
+    sizes = {"Source": s["source_size"], "Translation": s["translation_size"]}
+    colors = {"Source": o["source_color"], "Translation": o["translation_color"]}
 
-    def style(name, size, color):
-        return (f"Style: {name},{o['font']},{size},{ass_color(color)},&H000000FF,{bg},{bg},-1,0,0,0,"
-                f"100,100,0,0,3,{max(2, round(size * 0.15))},0,2,{margin},{margin},{s['margin_v']},1")
+    def ass(styles, events):
+        return "\n".join([
+            "[Script Info]", f"Title: {title}", "ScriptType: v4.00+", f"PlayResX: {res_x}", f"PlayResY: {res_y}",
+            "WrapStyle: 0", "ScaledBorderAndShadow: yes", "YCbCr Matrix: None", "",
+            "[V4+ Styles]",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+            "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+            "Alignment, MarginL, MarginR, MarginV, Encoding", *styles, "",
+            "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+            *events]) + "\n"
 
-    out = ["[Script Info]", f"Title: {title}", "ScriptType: v4.00+", f"PlayResX: {res_x}", f"PlayResY: {res_y}",
-           "WrapStyle: 0", "ScaledBorderAndShadow: yes", "YCbCr Matrix: None", "",
-           "[V4+ Styles]",
-           "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
-           "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
-           "Alignment, MarginL, MarginR, MarginV, Encoding",
-           style("Source", s["source_size"], o["source_color"]),
-           style("Translation", s["translation_size"], o["translation_color"]), "",
-           "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
-    for c in cues:
+    def style(name, color, back, border, outline, align=2):
+        return (f"Style: {name},{o['font']},{sizes.get(name, 20)},{color},&H000000FF,{back},{back},-1,0,0,0,"
+                f"100,100,0,0,{border},{outline},0,{align},{margin},{margin},{s['margin_v']},1")
+
+    def paragraphs(c):
+        if track == "source":
+            return ["Source"], [c.src]
+        if track == "translation" or c.tr == c.src:
+            return ["Translation"], [c.tr]
+        return ["Source", "Translation"], [c.src, c.tr]
+
+    # A blank line this size between paragraphs keeps their boxes apart.
+    gap = f"\\N{{\\fs{round(s['source_size'] * 0.35)}\\alpha&HFF&}}\\h" if boxes else ""
+
+    def event(c, layer=0, hidden=()):
+        """hidden: the paragraphs to lay out but not show."""
         # Split channels: left speaker in the bottom left of the text area, right in the bottom right.
         an = {-1: "", 0: "{\\an1}", 1: "{\\an3}"}[c.side]
-        if track == "source":
-            name, text = "Source", _ass_text(c.src)
-        elif track == "translation" or c.tr == c.src:
-            name, text = "Translation", _ass_text(c.tr)
-        else:
-            name, text = "Source", f"{_ass_text(c.src)}\\N{{\\rTranslation}}{_ass_text(c.tr)}"
-        out.append(f"Dialogue: 0,{_ass_time(c.start)},{_ass_time(c.end)},{name},,0,0,0,,{an}{text}")
-    Path(path).write_text("\n".join(out) + "\n", encoding="utf-8")
+        names, texts = paragraphs(c)
+        text = an
+        for i, (name, t) in enumerate(zip(names, texts)):
+            if i:
+                text += f"{gap}\\N{{\\r{name}}}"
+            text += ("{\\alpha&HFF&}" if i in hidden else "") + _ass_text(t)
+        return f"Dialogue: {layer},{_ass_time(c.start)},{_ass_time(c.end)},{names[0]},,0,0,0,,{text}"
+
+    if not boxes:
+        styles = [style(n, ass_color(colors[n]), bg, 3, max(2, round(sizes[n] * 0.15))) for n in sizes]
+        Path(path).write_text(ass(styles, [event(c) for c in cues]), encoding="utf-8")
+        return
+    found = _measure(cues, paragraphs, event, ass, style, (res_x, res_y), Path(path).parent)
+    events = []
+    for t0, t1, name, (x0, y0, x1, y1) in found:
+        # Only widened: line boxes have room above and below the text already, and taller
+        # boxes would overlap those of cues libass stacks right on top.
+        pad = sizes[name] * 0.3
+        events.append(f"Dialogue: 0,{_ass_time(t0)},{_ass_time(t1)},Box,,0,0,0,,{{\\pos(0,0)\\p1}}"
+                      + _rounded(x0 - pad, y0, x1 + pad, y1, sizes[name] * 0.25))
+    events += [event(c, 1) for c in cues]
+    styles = [style(n, ass_color(colors[n]), "&HFF000000", 1, 0) for n in sizes]
+    styles.append(style("Box", bg, "&HFF000000", 1, 0, align=7))
+    Path(path).write_text(ass(styles, events), encoding="utf-8")
+
+
+def _measure(cues, paragraphs, event, ass, style, res, tmp):
+    """Where libass puts each paragraph: (start, end, style name, (x0, y0, x1, y1) in PlayRes
+    pixels) over each stretch of time it stays put. The cues are played one frame for each
+    stretch between cue starts and ends, so libass stacks cues that overlap the way it will
+    when burning, with only one kind of paragraph (style, split-channel side) shown at a
+    time as a white box per line, whose bounds ffmpeg's bbox reports."""
+    cs = lambda t: max(0, round(t * 100))
+    points = sorted({cs(t) for c in cues for t in (c.start, c.end)})
+    at = {p: i for i, p in enumerate(points)}
+    white = "&H00FFFFFF"
+    kinds = sorted({(c.side == 1, n) for c in cues for n in paragraphs(c)[0]})
+    rects = collections.defaultdict(dict)  # frame -> kind -> rect
+    for kind in kinds:
+        frames = []
+        for c in cues:
+            names = paragraphs(c)[0]
+            # The other paragraphs are laid out too, hidden, so every cue takes its room.
+            hidden = [i for i, n in enumerate(names) if (c.side == 1, n) != kind]
+            # Frame k shows what's on screen from points[k] to points[k + 1].
+            a, b = at[cs(c.start)], at[cs(c.end)]
+            frames.append(event(dataclasses.replace(c, start=max(0, a - 0.25), end=b - 0.25), hidden=hidden))
+        path = tmp / "measure.ass"
+        # An outline of 1 makes libass draw the box around each line: its line height and
+        # advance, 1px bigger on every side.
+        path.write_text(ass([style(n, white, white, 3, 1) for n in ("Source", "Translation")], frames),
+                        encoding="utf-8")
+        r = _run(["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "info", "-f", "lavfi", "-i",
+                  f"color=black:s={res[0]}x{res[1]}:r=1:d={len(points)},format=rgb24,subtitles={path},"
+                  "format=gray,bbox", "-f", "null", "-"], capture_output=True, text=True)
+        if r.returncode:
+            raise SystemExit(f"ffmpeg couldn't lay out the subtitles: {r.stderr.strip()[-500:]}")
+        for m in re.finditer(r"n:(\d+) .*?x1:(\d+) x2:(\d+) y1:(\d+) y2:(\d+)", r.stderr):
+            k, x1, x2, y1, y2 = map(int, m.groups())
+            rects[k][kind] = (x1 + 1, y1 + 1, x2, y2)
+    found, open_ = [], {}
+    for k in range(len(points)):
+        now = rects.get(k, {})
+        for kind, (start, rect) in list(open_.items()):
+            if now.get(kind) != rect:
+                found.append((points[start] / 100, points[k] / 100, kind[1], rect))
+                del open_[kind]
+        for kind, rect in now.items():
+            if kind not in open_:
+                open_[kind] = (k, rect)
+    return sorted(found)
+
+
+def _rounded(x0, y0, x1, y1, r):
+    """An ASS drawing of a rectangle with corners rounded to radius r."""
+    r = min(r, (x1 - x0) / 2, (y1 - y0) / 2)
+    k = r * 0.448  # cubic Bézier handle for a quarter circle: r * (1 - 0.552)
+    f = lambda *v: " ".join(f"{round(x, 1):g}" for x in v)
+    return (f"m {f(x0 + r, y0)} l {f(x1 - r, y0)} b {f(x1 - k, y0, x1, y0 + k, x1, y0 + r)} "
+            f"l {f(x1, y1 - r)} b {f(x1, y1 - k, x1 - k, y1, x1 - r, y1)} "
+            f"l {f(x0 + r, y1)} b {f(x0 + k, y1, x0, y1 - k, x0, y1 - r)} "
+            f"l {f(x0, y0 + r)} b {f(x0, y0 + k, x0 + k, y0, x0 + r, y0)}")
 
 
 def _srt_time(t):
@@ -1111,7 +1204,7 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
     for t in tracks:
         files[t] = tmp / f"{t}.{'ass' if styled else 'srt'}"
         if styled:
-            write_ass(files[t], cues, t, cfg, size, langs[t][1])
+            write_ass(files[t], cues, t, cfg, size, langs[t][1], boxes=mode == "burn")
         else:
             write_srt(files[t], cues, t)
     _write_video(mode, cfg, media, out, info, files, langs, chapter_file, step, dur, at, tmp)
