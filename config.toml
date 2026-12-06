@@ -1,5 +1,6 @@
-# Paths are relative to this file. Model keys below are what `stt.model` /
-# `translate.model` select; `./sublay.py --fetch <key>...` downloads them.
+# Model keys below are what `stt.model` / `translate.model` select. Their files are in
+# ~/.local/share/sublay/models ($XDG_DATA_HOME/sublay/models), downloaded from `url` when
+# first needed; `./sublay.py --fetch <key>...` downloads them ahead of time.
 
 [audio]
 # Any PulseAudio/PipeWire source name; @DEFAULT_MONITOR@ follows the default output.
@@ -69,24 +70,24 @@ hint_quiet_mean_vad = 0.08
 
 [stt.models.cohere]
 # 14 languages, best measured on conversational Japanese. No auto-detect: language is fixed.
-file = "models/cohere-transcribe-03-2026-Q8_0.gguf"
+file = "cohere-transcribe-03-2026-Q8_0.gguf"
 url = "https://huggingface.co/handy-computer/cohere-transcribe-03-2026-gguf/resolve/main/cohere-transcribe-03-2026-Q8_0.gguf"
 language = "en"
 
 [stt.models.whisper]
 # Auto-detects ~100 languages.
-file = "models/whisper-large-v3-Q8_0.gguf"
+file = "whisper-large-v3-Q8_0.gguf"
 url = "https://huggingface.co/handy-computer/whisper-large-v3-gguf/resolve/main/whisper-large-v3-Q8_0.gguf"
 language = ""
 
 [stt.models.qwen3asr]
 # Auto-detects 30 languages.
-file = "models/Qwen3-ASR-1.7B-Q8_0.gguf"
+file = "Qwen3-ASR-1.7B-Q8_0.gguf"
 url = "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf"
 language = ""
 
 [stt.models.silero]
-file = "models/silero-vad-v6.2-F32.gguf"
+file = "silero-vad-v6.2-F32.gguf"
 url = "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/main/silero-vad-v6.2-F32.gguf"
 
 [lines]
@@ -132,6 +133,9 @@ unwrap_asterisks = true
 skip_languages = ["en"]
 
 [translate.server]
+# A llama-server of your own (CUDA, ROCm, a newer build); "" = upstream's prebuilt Vulkan one,
+# downloaded when first needed.
+binary = ""
 port = 8737
 # llama-server slots. 2 lets image translation run beside the subtitles instead of waiting
 # for them (passes --kv-unified, so both share `ctx`); each streams a bit slower meanwhile.
@@ -144,7 +148,7 @@ extra_args = ["--flash-attn", "on"]
 [translate.models.hymt]
 # Tencent Hy-MT3 7B: dedicated translation model, 102 languages. No system prompt; the
 # instruction goes into every user turn via `prompt`.
-file = "models/Hy-MT3-7B-Q8_0.gguf"
+file = "Hy-MT3-7B-Q8_0.gguf"
 url = "https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/main/Hy-MT3-7B-Q8_0.gguf"
 style = "chat"
 prompt = "Translate the following text into English. Note that you should only output the translated result without any additional explanation:\n\n{text}"
@@ -152,7 +156,7 @@ sampling = { temperature = 0.3, top_p = 0.6, top_k = 20, repeat_penalty = 1.05 }
 
 [translate.models.gemma]
 # Gemma 4 12B, uncensored. General multilingual model.
-file = "models/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf"
+file = "Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf"
 url = "https://huggingface.co/HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced/resolve/main/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf"
 style = "chat"
 system = "You are an expert subtitle translator. Translate each line the user sends into natural, idiomatic English that matches the speaker's tone and register. Keep colloquialisms, slang and vulgarity as they are; never soften, censor, or comment. Output only the translated line itself, without quotation marks, notes, or parentheses."
@@ -162,7 +166,7 @@ request = { chat_template_kwargs = { enable_thinking = false } }
 
 [translate.models.qwen]
 # Qwen3.5 9B, abliterated (uncensored). Native Chinese.
-file = "models/Huihui-Qwen3.5-9B-abliterated.Q6_K.gguf"
+file = "Huihui-Qwen3.5-9B-abliterated.Q6_K.gguf"
 url = "https://huggingface.co/mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF/resolve/main/Huihui-Qwen3.5-9B-abliterated.Q6_K.gguf"
 style = "chat"
 system = "You are an expert subtitle translator. Translate each line the user sends into natural, idiomatic English that matches the speaker's tone and register. Keep colloquialisms, slang and vulgarity as they are; never soften, censor, or comment. Output only the translated line itself, without quotation marks, notes, or parentheses."
@@ -249,8 +253,8 @@ min_score = 0.6
 # Erasing the original text: a box whose surroundings vary less than this (per-channel std,
 # 0-255) is filled with their median colour, the rest is inpainted.
 fill_max_std = 12
-# Inpainting: "auto" = LaMa (image.models.lama) if fetched, else OpenCV's (smears on detailed
-# backgrounds); "fill" = never LaMa; "lama" = LaMa for every box, flat backgrounds too.
+# Inpainting: "auto" = LaMa (image.models.lama), or OpenCV's if it can't be downloaded (smears
+# on detailed backgrounds); "fill" = never LaMa; "lama" = LaMa for every box, flat backgrounds too.
 inpaint = "auto"
 # Vertical text: the English is turned "cw" or "ccw" to run along the column, or "none" to
 # lay it horizontally in the column's space.
@@ -268,17 +272,17 @@ system = "You translate text found in an image (comics, games, screenshots, ads)
 
 [image.models.ppocrv6_det]
 # PP-OCRv6 detection: script-independent text boxes.
-file = "models/PP-OCRv6_det_medium.onnx"
+file = "PP-OCRv6_det_medium.onnx"
 url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_medium.onnx"
 
 [image.models.ppocrv6_rec]
 # PP-OCRv6 recognition: Chinese, Japanese, English and Latin-script languages.
-file = "models/PP-OCRv6_rec_medium.onnx"
+file = "PP-OCRv6_rec_medium.onnx"
 url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_medium.onnx"
 
 [image.models.lama]
 # Big-LaMa inpainting (fixed 512×512 input), for erasing text from busy backgrounds.
-file = "models/lama_fp32.onnx"
+file = "lama_fp32.onnx"
 url = "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
 
 [live]

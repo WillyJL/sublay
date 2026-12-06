@@ -18,8 +18,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
-from .config import ROOT, STATE
-os.environ.setdefault("TRANSCRIBE_LIBRARY", str(ROOT / "vendor/transcribe.cpp/build/src/libtranscribe.so"))
+from . import fetch
+from .config import STATE
 # Keep game-only Vulkan layers out of the inference processes.
 os.environ.update(DISABLE_MANGOHUD="1", DISABLE_LSFGVK="1", DISABLE_LOW_LATENCY_LAYER="1")
 
@@ -789,7 +789,9 @@ atexit.register(lambda: [s.stop() for s in list(_servers)])
 
 
 class LlamaServer:
-    def __init__(self, cfg, model):
+    def __init__(self, cfg, key, cancel=None):
+        """key: the [translate.models] entry to serve. cancel: stops downloads when it returns
+        true (fetch.Cancelled)."""
         srv = cfg["translate"]["server"]
         self.port = srv["port"]
         # With more than one slot, image jobs run beside subtitles instead of queueing behind them.
@@ -798,9 +800,10 @@ class LlamaServer:
             log(f"reusing llama-server already on :{self.port}")
             self.proc = None
             return
+        binary = fetch.llama_server(cfg, cancel)
+        model = fetch.model(cfg["translate"]["models"][key], key, cancel)
         # The host-RAM prompt cache grows to GBs and barely hits with a sliding context window.
-        cmd = [str(ROOT / "vendor/llama.cpp/build/bin/llama-server"),
-               "-m", str(ROOT / model["file"]), "--host", "127.0.0.1", "--port", str(self.port),
+        cmd = [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(self.port),
                "--device", srv["device"], "-ngl", str(srv["gpu_layers"]), "-c", str(srv["ctx"]),
                "-np", str(self.parallel), *(["--kv-unified"] if self.parallel > 1 else []),
                "--cache-ram", "0", *srv.get("extra_args", [])]
@@ -1253,21 +1256,22 @@ class Engine:
     """The heavy part: VAD and STT models, and the llama-server when translating. Pipelines run
     on one; several can share it (one at a time on the STT, which has a lock)."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, cancel=None):
+        """cancel: stops downloads when it returns true (fetch.Cancelled)."""
         stt = cfg["stt"]
         models = stt["models"]
         self.key = engine_key(cfg)
         self.server = None
-        self.vad_model = tc.Model(ROOT / models[cfg["vad"]["model"]]["file"], backend="cpu")
+        vad = fetch.model(models[cfg["vad"]["model"]], cfg["vad"]["model"], cancel)
+        stt_path = fetch.model(models[stt["model"]], stt["model"], cancel)
+        self.vad_model = tc.Model(vad, backend="cpu")
         try:
             log(f"loading STT model {stt['model']}")
-            self.stt_model = tc.Model(ROOT / models[stt["model"]]["file"], backend=stt["backend"],
-                                      device=pick_device(stt["device"]))
+            self.stt_model = tc.Model(stt_path, backend=stt["backend"], device=pick_device(stt["device"]))
             self.stt_lock = threading.Lock()
             if cfg["translate"]["enabled"]:
-                tm = cfg["translate"]["models"][cfg["translate"]["model"]]
                 log(f"translator {cfg['translate']['model']}")
-                self.server = LlamaServer(cfg, tm)
+                self.server = LlamaServer(cfg, cfg["translate"]["model"], cancel)
         except BaseException:
             self.close()
             raise

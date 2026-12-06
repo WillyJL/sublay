@@ -16,8 +16,7 @@ import numpy as np
 from PIL import Image, ImageOps
 from PyQt6 import QtCore, QtGui
 
-from . import core
-from .config import ROOT
+from . import core, fetch
 from .core import dlog, log
 
 # Detection works on a copy scaled down to this; recognition reads crops of the full image, where
@@ -194,10 +193,7 @@ def _model_path(cfg, key):
     models = cfg["image"]["models"]
     if key not in models:
         raise SystemExit(f"unknown image model {key!r}; known: {', '.join(models)}")
-    path = ROOT / models[key]["file"]
-    if not path.exists():
-        raise SystemExit(f"missing {path.name}; run ./sublay.py --fetch {key}")
-    return str(path)
+    return str(fetch.model(models[key], key))
 
 
 def ocr(cfg, bgr, progress=None):
@@ -555,14 +551,17 @@ LAMA_MAX_TILE = 1024
 
 
 def _lama(cfg):
-    """The LaMa session, or None when [image] inpaint is "fill" or the model isn't fetched."""
+    """The LaMa session, or None when [image] inpaint is "fill", or is "auto" and the model
+    can't be downloaded."""
     im = cfg["image"]
     if im["inpaint"] == "fill" or "lama" not in im["models"]:
         return None
-    path = ROOT / im["models"]["lama"]["file"]
-    if not path.exists():
+    try:
+        path = fetch.model(im["models"]["lama"], "lama")
+    except SystemExit as e:
         if im["inpaint"] == "lama":
-            raise SystemExit(f"[image] inpaint is lama but {path.name} is missing; run ./sublay.py --fetch lama")
+            raise
+        log(f"{e.code}; erasing without LaMa")
         return None
     with _lama_lock:
         if getattr(_lama, "session", None) is None:

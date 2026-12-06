@@ -1109,8 +1109,7 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
         if how != "no":
             # Nothing is transcribed, so the context is whatever subtitles there already are.
             lines = existing_subtitles(media, info, skip) if s["chapters_context"] else []
-            server = engine.server if engine else core.LlamaServer(cfg, cfg["translate"]["models"][
-                cfg["translate"]["model"]])
+            server = engine.server if engine else core.LlamaServer(cfg, cfg["translate"]["model"])
             try:
                 _check()
                 at = put_chapters(server.port, 0, lines)

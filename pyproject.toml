@@ -10,13 +10,11 @@ dependencies = [
     "pillow>=11.3",
     "PyQt6",
     "rapidocr",
-    "transcribe-cpp",
+    # Its native package ships the Vulkan backend.
+    "transcribe-cpp==0.5.2",
 ]
 
 [tool.uv]
 package = false
 # rapidocr wants opencv-python, which bundles its own Qt and clashes with PyQt6.
 override-dependencies = ["opencv-python ; sys_platform == 'never'"]
-
-[tool.uv.sources]
-transcribe-cpp = { path = "vendor/transcribe.cpp/bindings/python", editable = true }

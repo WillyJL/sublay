@@ -20,7 +20,7 @@ language = "ru"
 
 [stt.models.gigaam]
 # Russian only; best for it. Non-autoregressive, so it doesn't hallucinate on silence/noise.
-file = "models/gigaam-v3-e2e-rnnt-Q8_0.gguf"
+file = "gigaam-v3-e2e-rnnt-Q8_0.gguf"
 url = "https://huggingface.co/handy-computer/gigaam-v3-e2e-rnnt-gguf/resolve/main/gigaam-v3-e2e-rnnt-Q8_0.gguf"
 language = ""
 
@@ -37,5 +37,5 @@ ocr_rec = "ppocrv5_cyrillic_rec"
 
 [image.models.ppocrv5_cyrillic_rec]
 # PP-OCRv5 recognition for Cyrillic scripts (PP-OCRv6 doesn't cover them).
-file = "models/cyrillic_PP-OCRv5_rec_mobile.onnx"
+file = "cyrillic_PP-OCRv5_rec_mobile.onnx"
 url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/cyrillic_PP-OCRv5_rec_mobile.onnx"

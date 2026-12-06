@@ -12,7 +12,7 @@ import time
 from PyQt6 import QtCore, QtWidgets
 from PyQt6.QtCore import Qt
 
-from . import config, control, core, gui, image, malloc, video
+from . import config, control, core, fetch, gui, image, malloc, video
 from .core import log
 from .gui import profile_name
 from .overlay import Bridge, Overlay, QtSink
@@ -101,6 +101,7 @@ class Service(QtCore.QObject):
         self.bridge.drop.connect(lambda *a: self.overlay and self.overlay.on_drop(*a))
         self._call.connect(lambda f: f(), Qt.ConnectionType.BlockingQueuedConnection)
         self.thread = threading.Thread(target=self._loop, daemon=True)
+        fetch.listeners.append(self.changed.emit)
 
     def start(self):
         self.thread.start()
@@ -156,7 +157,7 @@ class Service(QtCore.QObject):
                     "busy": self.job is not None or self.grace_until is not None,
                     "split": bool(self._home_config() and self._home_config()["audio"].get("split_channels")),
                     "translate": not self._unavailable(), "unavailable": self._unavailable(),
-                    "error": self.error, "live": self.live is not None,
+                    "error": self.error, "live": self.live is not None, "download": fetch.current,
                     "listening": self.live is not None and not self.live_paused,
                     "job": self.job.profile if self.job else None, "queued": len(self.jobs)}
 
@@ -377,7 +378,7 @@ class Service(QtCore.QObject):
 
     def _ensure(self, cfg, profile, give_up):
         """Loads an engine for cfg unless the loaded one fits; False if give_up() while it
-        waited for the instance lock."""
+        waited for the instance lock or downloaded what it needs."""
         key = core.engine_key(cfg)
         if self.engine and self.engine.key == key:
             with self.cv:
@@ -388,15 +389,20 @@ class Service(QtCore.QObject):
         with self.cv:
             self.state, self.loading = "loading", profile
         self.changed.emit()
+        stop = lambda: self.quitting or give_up()
         try:
             if self.lock is None:
-                self.lock = core.single_instance(give_up=lambda: self.quitting or give_up())
+                self.lock = core.single_instance(give_up=stop)
                 if self.lock is None:
                     with self.cv:
                         self.state, self.loading = "off", None
                     return False
             log(f"loading {profile_name(profile)}")
-            engine = core.Engine(cfg)
+            engine = core.Engine(cfg, stop)
+        except fetch.Cancelled:
+            with self.cv:
+                self.state, self.loading = "off", None
+            return False
         except BaseException:
             with self.cv:
                 self.state, self.loading = "off", None

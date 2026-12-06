@@ -7,6 +7,8 @@ ROOT = Path(__file__).resolve().parent.parent
 USER = Path(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) / "sublay"
 # What sublay writes for itself: state.toml, llama-server.log.
 STATE = Path(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")) / "sublay"
+# What sublay downloads: models/, where model `file`s are, and llama.cpp/.
+DATA = Path(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")) / "sublay"
 # Where config.toml and profiles/ are read from, in order: later ones merge over earlier ones.
 DIRS = (ROOT, USER)
 

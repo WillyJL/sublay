@@ -346,12 +346,11 @@ def _standalone(cfg, data, title, region, output, lock):
     up until closed."""
     if not cfg["translate"]["enabled"]:
         raise SystemExit("translation is disabled")
-    tm = cfg["translate"]["models"][cfg["translate"]["model"]]
 
     def translate(data, progress=None):
         try:
             log(f"translator {cfg['translate']['model']}")
-            server = core.LlamaServer(cfg, tm)
+            server = core.LlamaServer(cfg, cfg["translate"]["model"])
             try:
                 return image.translate_image(data, cfg, server.port, progress)
             finally:

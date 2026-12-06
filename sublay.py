@@ -81,7 +81,8 @@ def main():
                            "region to select part of the screen; "
                            "shown in a window unless -o is given")
     mode.add_argument("--fetch", nargs="*", metavar="KEY",
-                      help="download the selected VAD/STT/translator models, the given model keys, or all")
+                      help="download what is selected now (VAD, STT, llama-server and translator, OCR, LaMa), "
+                           "the given model keys, or all models")
 
     live = ap.add_argument_group("--live options")
     live.add_argument("--live-file", metavar="MEDIA", help="play a media file through the overlay instead of system audio")
@@ -113,7 +114,7 @@ def main():
 
     img = ap.add_argument_group("--image options")
     img.add_argument("--image-inpaint", **choices(["auto", "fill", "lama"], cfg["image"]["inpaint"]),
-                     help="how text is erased: auto (LaMa on busy backgrounds, if fetched), fill (never LaMa) or "
+                     help="how text is erased: auto (LaMa on busy backgrounds), fill (never LaMa) or "
                           "lama (LaMa everywhere)")
     args = ap.parse_args(glue_dash_paths(sys.argv[1:], {o for a in ap._actions for o in a.option_strings}))
     # ffmpeg would take a relative path starting with - for an option too.
@@ -181,6 +182,7 @@ def main():
     config.apply(cfg, overrides)
     if args.video_chapters_context is not None:
         cfg["video"]["chapters_context"] = args.video_chapters_context
+    core.progress_taps.append(core.draw_bar)
     if args.fetch is not None:
         from modules.fetch import fetch
         fetch(cfg, args.fetch)
@@ -188,7 +190,6 @@ def main():
     if not copy_only:
         core.load_tc(args.verbose)
     from modules import video
-    core.progress_taps.append(core.draw_bar)
     video.run(cfg, args.video_subs or "file", args.video, args.output, args.video_subs_track,
               args.video_subs_format, args.video_chapters)
 

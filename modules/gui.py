@@ -546,6 +546,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
                     tip = f"sublay: {profile_name(st['active'])}, waiting for more video jobs"
                 if st["home"] != st["active"]:
                     tip += f"\nthen {'nothing loaded' if st['home'] is None else profile_name(st['home'])}"
+        if st["download"]:
+            tip += f"\n{st['download']}"
         if st["error"]:
             tip += f"\n{st['error']}"
         self.setToolTip(tip)

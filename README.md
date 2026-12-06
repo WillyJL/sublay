@@ -8,23 +8,19 @@ parec (default sink monitor) → Silero VAD → transcribe.cpp (Vulkan) → llam
 
 ## Setup
 
-Everything lives in this directory (`vendor/`, `models/`, `.venv/`).
-
-Needs `vulkan-headers`, `spirv-headers`, `glslc`, cmake, ninja.
+Nothing is compiled: the Python packages all come as wheels (transcribe.cpp's with its
+Vulkan backend), and the rest is downloaded when first needed into `~/.local/share/sublay`
+(under `$XDG_DATA_HOME` if set): the models a profile uses when it loads, the OCR models and
+LaMa on the first image, and llama-server as upstream's prebuilt Vulkan build of a pinned
+llama.cpp release. Progress shows in the console and the tray tooltip. An interrupted
+download resumes the next time it's needed. Needs a Vulkan driver.
 
 ```sh
-git clone --depth 1 https://github.com/handy-computer/transcribe.cpp vendor/transcribe.cpp
-cmake -S vendor/transcribe.cpp -B vendor/transcribe.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DTRANSCRIBE_VULKAN=ON -DTRANSCRIBE_BUILD_SHARED=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_USE_SYSTEM_BLAS=OFF
-cmake --build vendor/transcribe.cpp/build
-git clone --depth 1 https://github.com/ggml-org/llama.cpp vendor/llama.cpp
-cmake -S vendor/llama.cpp -B vendor/llama.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DGGML_VULKAN=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF
-cmake --build vendor/llama.cpp/build --target llama-server
-
-uv sync --python /usr/bin/python3.12
-./sublay.py --fetch        # selected models; `all` or model keys for others
+uv sync
+./sublay.py --fetch        # optional: download what's selected now; `all` or model keys for others
 ```
+
+`[translate.server] binary` runs a llama-server of your own instead (CUDA, ROCm, a newer build).
 
 ## Usage
 
@@ -126,7 +122,7 @@ way, so tables merge and other values, lists included, replace.
 `~/.config/sublay/config.toml` and `~/.config/sublay/profiles/` (under `$XDG_CONFIG_HOME` if
 set) are merged over the repo's the same way: a profile there with the name of one in the repo
 overrides it, and is what a profile extending that name gets, while new names add profiles.
-`./sublay.py -p NAME --fetch` fetches a profile's models.
+`./sublay.py -p NAME --fetch` downloads a profile's models ahead of time.
 
 ### Text in images
 
@@ -160,8 +156,8 @@ Esc or Q closes. Region mode takes a screenshot with spectacle, grim or gnome-sc
 In live mode, the tray menu translates the clipboard image or a region too. Images translate
 on a second llama-server slot, so subtitles keep going meanwhile, a little slower.
 
-`--fetch` gets the OCR models and LaMa (for erasing text from busy backgrounds; ~200 MB,
-skipped with `[image] inpaint = "fill"`). Only Japanese is tuned and tested; the `rus` profile
+The first image downloads the OCR models and LaMa (for erasing text from busy backgrounds;
+~200 MB, skipped with `[image] inpaint = "fill"`). Only Japanese is tuned and tested; the `rus` profile
 switches to a Cyrillic recognizer. OCR, erasing and drawing settings are under `[image]`.
 
 ### Browser extension
