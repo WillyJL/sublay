@@ -6,13 +6,47 @@ from modules import malloc
 # Before the imports below, which start threads (numpy's OpenBLAS among them).
 malloc.limit_arenas()
 
+import os
+import sys
+
 from modules import config, core
+
+PATH_OPTIONS = ("--video", "--image", "--live-file", "-o", "--output", "--video-output", "--image-output")
+
+
+def glue_dash_paths(argv, options):
+    """argparse takes a value starting with - for an option unless it's glued on with =:
+    glues it after the options that take a path, unless it's one of options as argparse would
+    read it: a short one with anything after it, or a long one, abbreviated or not, with or
+    without =VALUE."""
+    def option(v):
+        if v.startswith("--"):
+            name = v.split("=", 1)[0]
+            return any(o.startswith(name) for o in options if o.startswith("--"))
+        return v[:2] in options
+
+    out = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        out.append(a)
+        i += 1
+        if a == "--":
+            out += argv[i:]
+            break
+        if a in PATH_OPTIONS and i < len(argv):
+            v = argv[i]
+            if len(v) > 1 and v[0] == "-" and not option(v):
+                out[-1] = f"{a}={v}"
+                i += 1
+    return out
 
 
 def main():
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("-p", "--profile")
-    cfg = config.load(pre.parse_known_args()[0].profile)
+    argv = glue_dash_paths(sys.argv[1:], {"-p", "--profile"})
+    cfg = config.load(pre.parse_known_args(argv)[0].profile)
     ap = argparse.ArgumentParser(description="Live or offline subtitles and translation, fully local. "
                                              "[Bracketed] choices are what applies without the option, "
                                              "from config.toml and the profile.")
@@ -81,7 +115,11 @@ def main():
     img.add_argument("--image-inpaint", **choices(["auto", "fill", "lama"], cfg["image"]["inpaint"]),
                      help="how text is erased: auto (LaMa on busy backgrounds, if fetched), fill (never LaMa) or "
                           "lama (LaMa everywhere)")
-    args = ap.parse_args()
+    args = ap.parse_args(glue_dash_paths(sys.argv[1:], {o for a in ap._actions for o in a.option_strings}))
+    # ffmpeg would take a relative path starting with - for an option too.
+    for k in ("video", "live_file", "output"):
+        if getattr(args, k):
+            setattr(args, k, os.path.abspath(getattr(args, k)))
 
     def used(prefix):
         return [k for k, v in vars(args).items() if k.startswith(prefix) and v is not None and v is not False]
