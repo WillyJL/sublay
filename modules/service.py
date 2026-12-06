@@ -12,7 +12,7 @@ import time
 from PyQt6 import QtCore, QtWidgets
 from PyQt6.QtCore import Qt
 
-from . import config, control, core, gui, image, video
+from . import config, control, core, gui, image, malloc, video
 from .core import log
 from .gui import profile_name
 from .overlay import Bridge, Overlay, QtSink
@@ -253,6 +253,7 @@ class Service(QtCore.QObject):
             with self.cv:
                 self.image_users -= 1
                 self.cv.notify_all()
+            malloc.trim()
 
     # Worker
 
@@ -425,6 +426,7 @@ class Service(QtCore.QObject):
             core.progress_taps.remove(job.progress)
         log(f"video job {job.id} {'failed: ' + error if error else 'done'}")
         job.finish(error)
+        malloc.trim()
 
     def _close_engine(self):
         if self.engine is None:
@@ -435,6 +437,7 @@ class Service(QtCore.QObject):
             self.cv.wait_for(lambda: self.image_users == 0)
             engine, self.engine, self.cfg = self.engine, None, None
         engine.close()
+        malloc.trim()
 
     def _unload(self):
         self._stop_live()

@@ -1,6 +1,11 @@
 #!/usr/bin/env -S sh -c 'f="$(realpath "$0")"; exec "$(dirname "$f")/.venv/bin/python" "$f" "$@"'
 import argparse
 
+from modules import malloc
+
+# Before the imports below, which start threads (numpy's OpenBLAS among them).
+malloc.limit_arenas()
+
 from modules import config, core
 
 
