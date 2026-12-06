@@ -192,6 +192,8 @@ class Overlay(QtWidgets.QWidget):
         self.render()
 
     def on_drop(self, uid):
-        self.lines.pop(uid, None)
-        self.render()
+        # Most drops are lines that never showed (silence, ungated, transcribes to nothing);
+        # rendering for them would bring back the last lines after hide_after.
+        if self.lines.pop(uid, None) is not None:
+            self.render()
 
