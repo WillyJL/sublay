@@ -4,7 +4,9 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROFILES = ROOT / "profiles"
+USER = Path(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) / "sublay"
+# Where config.toml and profiles/ are read from, in order: later ones merge over earlier ones.
+DIRS = (ROOT, USER)
 
 
 def _merge(base, over):
@@ -17,37 +19,53 @@ def _merge(base, over):
 
 
 def load(profile=None):
-    """config.toml, with profiles/<profile>.toml merged over it (tables merge, other values replace)."""
-    cfg = tomllib.loads((ROOT / "config.toml").read_text())
+    """config.toml, with profiles/<profile>.toml merged over it (tables merge, other values
+    replace). Each is the repo's file with the one in ~/.config/sublay merged over it."""
+    cfg = _read_merged("config.toml")[0]
     if profile:
         _merge(cfg, _profile(profile))
     return cfg
 
 
+def _read(path):
+    try:
+        return tomllib.loads(path.read_text())
+    except tomllib.TOMLDecodeError as e:
+        raise SystemExit(f"{path}: {e}") from None
+
+
+def _read_merged(rel):
+    """rel read from every one of DIRS that has it, merged in order, and the last file read;
+    (None, None) if none has it."""
+    data, where = None, None
+    for d in DIRS:
+        path = d / rel
+        if path.is_file():
+            data = _merge(data or {}, _read(path))
+            where = path
+    return data, where
+
+
 def _profile(name, chain=()):
     """A profile's settings, merged over those of the profile it extends (extends = "NAME"),
     and so on up."""
-    path = PROFILES / f"{name}.toml"
-    if not path.is_file():
+    data, _ = _read_merged(f"profiles/{name}.toml")
+    if data is None:
         have = ", ".join(profiles()) or "none"
-        raise SystemExit(f"no profile {path}" + (f" (extended by {chain[-1]})" if chain else "")
+        raise SystemExit(f"no profile {name}" + (f" (extended by {chain[-1]})" if chain else "")
                          + f"; available: {have}")
     if name in chain:
         raise SystemExit(f"profiles extend each other in a loop: {' -> '.join((*chain, name))}")
-    try:
-        data = tomllib.loads(path.read_text())
-    except tomllib.TOMLDecodeError as e:
-        raise SystemExit(f"{path}: {e}") from None
     base = data.pop("extends", None)
     if base is None:
         return data
     if not isinstance(base, str) or not base:
-        raise SystemExit(f"{path}: extends must be a profile name")
+        raise SystemExit(f"profile {name}: extends must be a profile name")
     return _merge(_profile(base, (*chain, name)), data)
 
 
 def profiles():
-    return sorted(p.stem for p in PROFILES.glob("*.toml"))
+    return sorted({p.stem for d in DIRS for p in (d / "profiles").glob("*.toml")})
 
 
 def apply(cfg, ov):
@@ -73,8 +91,7 @@ def apply(cfg, ov):
 
 
 def _state_path():
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return Path(base) / "sublay" / "state.toml"
+    return USER / "state.toml"
 
 
 def _state():

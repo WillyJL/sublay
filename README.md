@@ -122,6 +122,9 @@ Everything else (models, VAD timing, overlay look/position) is in `config.toml`.
 `profiles/` override just the parts that differ. A profile can build on another with a top-level
 `extends = "NAME"`: it's merged over that profile (which can extend another in turn) the same
 way, so tables merge and other values, lists included, replace.
+`~/.config/sublay/config.toml` and `~/.config/sublay/profiles/` (under `$XDG_CONFIG_HOME` if
+set) are merged over the repo's the same way: a profile there with the name of one in the repo
+overrides it, and is what a profile extending that name gets, while new names add profiles.
 `./sublay.py -p NAME --fetch` fetches a profile's models.
 
 ### Text in images
