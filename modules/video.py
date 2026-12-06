@@ -320,12 +320,12 @@ def write_ass(path, cues, track, cfg, size, title, boxes=False):
         return
     found = _measure(cues, paragraphs, event, ass, style, (res_x, res_y), Path(path).parent)
     events = []
-    for t0, t1, name, (x0, y0, x1, y1) in found:
+    for t0, t1, _, (x0, y0, x1, y1) in found:
         # Only widened: line boxes have room above and below the text already, and taller
         # boxes would overlap those of cues libass stacks right on top.
-        pad = sizes[name] * 0.3
+        pad = s["box_padding"]
         events.append(f"Dialogue: 0,{_ass_time(t0)},{_ass_time(t1)},Box,,0,0,0,,{{\\pos(0,0)\\p1}}"
-                      + _rounded(x0 - pad, y0, x1 + pad, y1, sizes[name] * 0.25))
+                      + _rounded(x0 - pad, y0, x1 + pad, y1, s["box_radius"]))
     events += [event(c, 1) for c in cues]
     styles = [style(n, ass_color(colors[n]), "&HFF000000", 1, 0) for n in sizes]
     styles.append(style("Box", bg, "&HFF000000", 1, 0, align=7))
@@ -381,7 +381,7 @@ def _measure(cues, paragraphs, event, ass, style, res, tmp):
 
 def _rounded(x0, y0, x1, y1, r):
     """An ASS drawing of a rectangle with corners rounded to radius r."""
-    r = min(r, (x1 - x0) / 2, (y1 - y0) / 2)
+    r = max(0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
     k = r * 0.448  # cubic Bézier handle for a quarter circle: r * (1 - 0.552)
     f = lambda *v: " ".join(f"{round(x, 1):g}" for x in v)
     return (f"m {f(x0 + r, y0)} l {f(x1 - r, y0)} b {f(x1 - k, y0, x1, y0 + k, x1, y0 + r)} "

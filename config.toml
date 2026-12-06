@@ -213,6 +213,10 @@ source_size = 34
 translation_size = 52
 margin_v = 50
 width = 0.8
+# Burned subtitles sit on one box per source or translation, as tall as its lines; this much
+# wider than them on each side, with corners rounded to this radius. 0 = square corners.
+box_padding = 14
+box_radius = 10
 
 [video.burn]
 # The video is re-encoded with the source's codec and pixel format; audio and other streams
