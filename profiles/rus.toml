@@ -34,3 +34,8 @@ model = "gemma"
 
 [image]
 ocr_rec = "ppocrv5_cyrillic_rec"
+
+[image.models.ppocrv5_cyrillic_rec]
+# PP-OCRv5 recognition for Cyrillic scripts (PP-OCRv6 doesn't cover them).
+file = "models/cyrillic_PP-OCRv5_rec_mobile.onnx"
+url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/cyrillic_PP-OCRv5_rec_mobile.onnx"

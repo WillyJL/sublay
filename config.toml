@@ -277,11 +277,6 @@ url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP
 file = "models/lama_fp32.onnx"
 url = "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
 
-[image.models.ppocrv5_cyrillic_rec]
-# PP-OCRv5 recognition for Cyrillic scripts (PP-OCRv6 doesn't cover them).
-file = "models/cyrillic_PP-OCRv5_rec_mobile.onnx"
-url = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/cyrillic_PP-OCRv5_rec_mobile.onnx"
-
 [live]
 # Live mode serves images (from --image and the browser extension) and --video jobs on
 # 127.0.0.1:port.
