@@ -167,7 +167,7 @@ switches to a Cyrillic recognizer. OCR, erasing and drawing settings are under `
 
 ### Browser extension
 
-`extension/` is a Firefox add-on: right-click an image → *Translate image* sends it to the
+`extension/firefox/` is a Firefox add-on: right-click an image → *Translate image* sends it to the
 running live instance and swaps the translation into the page, at the same size. The menu
 then toggles between *Show original image* and *Show translated image*; hovering the image
 shows the translated text. *Translate image in a window* instead has sublay open the image in
@@ -176,11 +176,12 @@ one of its result windows, translating there, like `--image`. It only works whil
 sublay answers).
 
 The add-on isn't signed. To try it until the browser restarts, open `about:debugging` → This
-Firefox → Load Temporary Add-on… and pick `extension/manifest.json`. To keep it installed, set
-`xpinstall.signatures.required` to `false` in `about:config` (Developer Edition and
-Nightly allow this; release Firefox doesn't) and install `sublay.xpi` from `about:addons` → ⚙ →
-Install Add-on From File… After changing `extension/`, rebuild it with
+Firefox → Load Temporary Add-on… and pick `extension/firefox/manifest.json`. To keep it installed, build `sublay.xpi` with
 
 ```sh
-(cd extension && zip -r ../sublay.xpi .)
+(cd extension/firefox && zip -r ../../sublay.xpi .)
 ```
+
+then set `xpinstall.signatures.required` to `false` in `about:config` (Developer Edition and
+Nightly allow this; release Firefox doesn't) and install `sublay.xpi` from `about:addons` → ⚙ →
+Install Add-on From File…

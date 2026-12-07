@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "sublay",
   "version": "0.1.0",
-  "description": "Translate the text in an image with a running sublay (./sublay.py --live).",
+  "description": "Translate the text in an image with a running sublay (sublay --live).",
   "browser_specific_settings": {
     "gecko": {
       "id": "sublay@sublay.local",
