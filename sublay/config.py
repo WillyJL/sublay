@@ -75,7 +75,7 @@ def profiles():
 
 def apply(cfg, ov):
     """Command-line overrides (the command line's options, by dest) over a loaded config; only the
-    ones given (not None/False) apply, except split, which False turns off."""
+    ones given (not None/False) apply, except split, translate and partial, which False turns off."""
     if ov.get("stt"):
         cfg["stt"]["model"] = ov["stt"]
     if ov.get("stt_context") is not None:
@@ -92,6 +92,17 @@ def apply(cfg, ov):
         cfg["audio"]["file"] = ov["live_file"]
     if ov.get("live_no_partial"):
         cfg["translate"]["partial"] = False
+    # The tray's options, which win over the command line's.
+    if ov.get("translate") is not None:
+        cfg["translate"]["enabled"] = bool(ov["translate"])
+    if ov.get("partial") is not None:
+        cfg["translate"]["partial"] = bool(ov["partial"])
+    if ov.get("source"):
+        cfg["audio"]["source"] = ov["source"]
+    if ov.get("screen") is not None:
+        cfg["overlay"]["screen"] = ov["screen"]
+    if ov.get("align"):
+        cfg["overlay"]["align"] = ov["align"]
     return cfg
 
 

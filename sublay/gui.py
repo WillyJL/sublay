@@ -1,6 +1,7 @@
 """Image translation UI: result windows, the tray icon, clipboard images. Qt objects here live on
 the GUI thread; other threads go through Windows' signals."""
 import itertools
+import json
 import math
 import os
 import shutil
@@ -461,8 +462,9 @@ def _icon(look="on", alpha=1.0):
 
 class Tray(QtWidgets.QSystemTrayIcon):
     """Live mode's tray icon: translate the clipboard image or a screen region, unload the profile
-    or load the last one, pause or reset listening, pick the profile, change settings, quit. Left
-    click pauses or resumes, or loads the last profile, paused, when nothing is loaded."""
+    or load the last one, pause or reset listening, pick the profile, set options (until quitting)
+    and settings (saved), quit. Left click pauses or resumes, or loads the last profile, paused,
+    when nothing is loaded."""
 
     def __init__(self, cfg, windows, svc):
         super().__init__(_icon("off"))
@@ -483,8 +485,6 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.pause_action = m.addAction("Pause listening", svc.toggle_pause)
         self.pause_action.setCheckable(True)
         self.reset_action = m.addAction("Reset listening", svc.reset)
-        self.split_action = m.addAction("Split channels", svc.toggle_split)
-        self.split_action.setCheckable(True)
         self.profiles = m.addMenu("Profile")
         group = QtGui.QActionGroup(self.profiles)
         self.profile_actions = {}
@@ -496,15 +496,23 @@ class Tray(QtWidgets.QSystemTrayIcon):
             a.setCheckable(True)
             group.addAction(a)
             self.profile_actions[name] = a
+        m.addSeparator()
+        self.options_menu = m.addMenu("Options")
+        self._build_options(self.options_menu)
         settings = m.addMenu("Settings")
-        self.autostart_action = settings.addAction("Start on login")
-        self.autostart_action.setCheckable(True)
-        self.autostart_action.triggered.connect(
-            lambda on: self._setting(lambda: desktop.autostart(on), "start on login"))
+        settings.addAction("Edit config…", self._edit_config)
+        settings.addAction("Open profiles folder", lambda: self._open(config.USER / "profiles"))
+        settings.addAction("Open models folder", lambda: self._open(config.DATA / "models"))
+        settings.addAction("Open log folder", lambda: self._open(config.STATE))
+        settings.addSeparator()
         self.desktop_action = settings.addAction("Show in application menu")
         self.desktop_action.setCheckable(True)
         self.desktop_action.triggered.connect(
             lambda on: self._setting(lambda: desktop.install() if on else desktop.uninstall(), "application menu"))
+        self.autostart_action = settings.addAction("Start on login")
+        self.autostart_action.setCheckable(True)
+        self.autostart_action.triggered.connect(
+            lambda on: self._setting(lambda: desktop.autostart(on), "start on login"))
         settings.aboutToShow.connect(self._refresh_settings)
         m.addSeparator()
         m.addAction("Quit", app().quit)
@@ -524,8 +532,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.pause_action.setEnabled(st["home"] is not None)
         self.pause_action.setChecked(st["paused"])
         self.reset_action.setEnabled(st["live"])
-        self.split_action.setEnabled(st["home"] is not None)
-        self.split_action.setChecked(st["split"])
+        self.options_menu.setEnabled(st["home"] is not None)
         if a := self.profile_actions.get(st["home"]):
             a.setChecked(True)
         # Models still loaded with nothing chosen and no job: about to unload, not a job's models.
@@ -564,6 +571,96 @@ class Tray(QtWidgets.QSystemTrayIcon):
         if st["error"]:
             tip += f"\n{st['error']}"
         self.setToolTip(tip)
+
+    def _build_options(self, menu):
+        """Options apply to the profile chosen and those chosen after it, until quitting."""
+        self.source_menu = menu.addMenu("Audio source")
+        self.source_menu.aboutToShow.connect(self._fill_sources)
+        self.screen_menu = menu.addMenu("Overlay screen")
+        self.screen_menu.aboutToShow.connect(self._fill_screens)
+        align = menu.addMenu("Overlay alignment")
+        group = QtGui.QActionGroup(align)
+        self.align_actions = {}
+        for value, label in (("left", "Left"), ("center", "Centered")):
+            a = align.addAction(label, lambda value=value: self.svc.set_option("align", value))
+            a.setCheckable(True)
+            group.addAction(a)
+            self.align_actions[value] = a
+        menu.addSeparator()
+        self.split_action = menu.addAction("Split channels")
+        self.translate_action = menu.addAction("Translate")
+        self.partial_action = menu.addAction("Translate in-progress lines")
+        for a, key in ((self.split_action, "split"), (self.translate_action, "translate"),
+                       (self.partial_action, "partial")):
+            a.setCheckable(True)
+            a.triggered.connect(lambda on, key=key: self.svc.set_option(key, on))
+        menu.aboutToShow.connect(self._refresh_options)
+
+    def _refresh_options(self):
+        opts = self.svc.options()
+        if opts is None:
+            return
+        self.source_menu.setEnabled(not opts["file"])
+        self.align_actions.get(opts["align"], self.align_actions["left"]).setChecked(True)
+        self.split_action.setChecked(opts["split"])
+        self.translate_action.setChecked(opts["translate"])
+        self.partial_action.setChecked(opts["partial"])
+        self.partial_action.setEnabled(opts["translate"])
+
+    def _fill_choices(self, menu, key, choices):
+        """choices: [(value, label) or None for a separator]; the current value is checked, and
+        listed even when it isn't among them."""
+        menu.clear()
+        opts = self.svc.options()
+        current = opts[key] if opts else None
+        if current is not None and current not in [c[0] for c in choices if c]:
+            choices = [*choices, None, (current, str(current))]
+        group = QtGui.QActionGroup(menu)
+        for c in choices:
+            if c is None:
+                menu.addSeparator()
+                continue
+            value, label = c
+            a = menu.addAction(label, lambda value=value: self.svc.set_option(key, value))
+            a.setCheckable(True)
+            a.setChecked(value == current)
+            group.addAction(a)
+
+    def _fill_sources(self):
+        self._fill_choices(self.source_menu, "source", [
+            ("@DEFAULT_MONITOR@", "Default output"), ("@DEFAULT_SOURCE@", "Default input"), None,
+            *audio_sources()])
+
+    def _fill_screens(self):
+        screens = [(i, f"{s.name() or f'Screen {i + 1}'} ({s.geometry().width()}×{s.geometry().height()})")
+                   for i, s in enumerate(QtGui.QGuiApplication.screens())]
+        self._fill_choices(self.screen_menu, "screen", [(-1, "Primary"), None, *screens])
+
+    def _open(self, path):
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            self._warn(f"Couldn't create {path}: {e.strerror}")
+            return
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path))):
+            self._warn(f"Couldn't open {path}")
+
+    def _edit_config(self):
+        path = config.USER / "config.toml"
+        if not path.exists():
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"# Merged over the defaults in {config.ROOT / 'config.toml'}; set only what\n"
+                                "# you change here.\n")
+            except OSError as e:
+                self._warn(f"Couldn't create {path}: {e.strerror}")
+                return
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path))):
+            self._warn(f"Couldn't open {path}")
+
+    def _warn(self, text):
+        log(text)
+        self.showMessage("sublay", text, QtWidgets.QSystemTrayIcon.MessageIcon.Warning)
 
     def _refresh_settings(self):
         self.autostart_action.setChecked(desktop.autostarts())
@@ -615,6 +712,16 @@ class Tray(QtWidgets.QSystemTrayIcon):
             if data is not None:
                 self.windows.translate(data, "region", self.svc.translate_image, rect)
         pick_region(self.cfg, done)
+
+
+def audio_sources():
+    """[(name, description)] of the PulseAudio/PipeWire sources, monitors of outputs included."""
+    try:
+        out = subprocess.run(["pactl", "--format=json", "list", "sources"], capture_output=True,
+                             text=True, timeout=5, check=True).stdout
+        return [(s["name"], s.get("description") or s["name"]) for s in json.loads(out)]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return []
 
 
 def profile_name(profile):

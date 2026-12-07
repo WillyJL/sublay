@@ -17,6 +17,11 @@ from .core import log
 from .gui import profile_name
 from .overlay import Bridge, Overlay, QtSink
 
+# Overrides the tray's Options set: about the session, not the profile, so they're kept when
+# switching profiles. OVERLAY ones only need the overlay rebuilt, not listening restarted.
+OPTIONS = ("split", "source", "screen", "align", "translate", "partial")
+OVERLAY = ("screen", "align")
+
 
 class Home:
     """What the user chose: a profile ("" for config.toml alone) with the startup overrides
@@ -27,8 +32,9 @@ class Home:
         self.overrides = overrides or {}
         self.paused = paused
 
-    def ident(self):
-        return (self.profile, json.dumps(self.overrides, sort_keys=True))
+    def ident(self, overlay=True):
+        ov = self.overrides if overlay else {k: v for k, v in self.overrides.items() if k not in OVERLAY}
+        return (self.profile, json.dumps(ov, sort_keys=True))
 
 
 class Job:
@@ -81,6 +87,7 @@ class Service(QtCore.QObject):
         self.cfg = None  # the config the loaded engine was made from; image requests use it
         self.live = None  # the listening Pipeline on the engine, and what it was built for
         self.live_ident = None
+        self.live_audio = None  # live_ident without the overlay's options
         self.live_paused = False
         self.lock = None
         self.jobs = []  # queued, oldest first
@@ -111,9 +118,8 @@ class Service(QtCore.QObject):
     def set_home(self, profile, paused=False):
         """profile: a name, "" for config.toml alone, None to unload."""
         with self.cv:
-            # Split channels is about the audio, not the profile: a choice made in the tray stays.
-            split = {"split": self.home.overrides["split"]} if "split" in self.home.overrides else {}
-            self.home = Home(profile, split, paused)
+            options = {k: v for k, v in self.home.overrides.items() if k in OPTIONS}
+            self.home = Home(profile, options, paused)
             self.error = None
             self.cv.notify_all()
         if profile is not None:
@@ -129,16 +135,26 @@ class Service(QtCore.QObject):
         log("paused" if self.home.paused else "listening again")
         self.changed.emit()
 
-    def toggle_split(self):
+    def set_option(self, key, value):
+        """One of OPTIONS, for what the user chose and what they choose after it."""
+        with self.cv:
+            if self.home.profile is None:
+                return
+            self.home.overrides[key] = value
+            self.cv.notify_all()
+        log(f"option {key}: {value}")
+        self.changed.emit()
+
+    def options(self):
+        """What the tray's options are for what the user chose, or None with nothing chosen."""
         with self.cv:
             cfg = self._home_config()
-            if cfg is None:
-                return
-            split = not cfg["audio"].get("split_channels", False)
-            self.home.overrides["split"] = split
-            self.cv.notify_all()
-        log("split channels" if split else "mixed channels")
-        self.changed.emit()
+        if cfg is None:
+            return None
+        return {"split": bool(cfg["audio"].get("split_channels")), "source": cfg["audio"]["source"],
+                "file": bool(cfg["audio"].get("file")), "screen": cfg["overlay"]["screen"],
+                "align": cfg["overlay"]["align"], "translate": bool(cfg["translate"]["enabled"]),
+                "partial": bool(cfg["translate"]["partial"])}
 
     def reset(self):
         with self.cv:
@@ -155,7 +171,6 @@ class Service(QtCore.QObject):
                     "paused": self.home.paused, "active": self.cfg["_profile"] if self.cfg else None,
                     "foreign": self._foreign(),
                     "busy": self.job is not None or self.grace_until is not None,
-                    "split": bool(self._home_config() and self._home_config()["audio"].get("split_channels")),
                     "translate": not self._unavailable(), "unavailable": self._unavailable(),
                     "error": self.error, "live": self.live is not None, "download": fetch.current,
                     "listening": self.live is not None and not self.live_paused,
@@ -341,6 +356,13 @@ class Service(QtCore.QObject):
             self._pause_live(home.paused)
             return
         cfg = cfg or self._home_cfg(home)
+        if self.live is not None and self.live_audio == home.ident(overlay=False):
+            paused = self.live_paused
+            self._gui(lambda: self._make_overlay(cfg, paused))
+            with self.cv:
+                self.live_ident = home.ident()
+            self._pause_live(home.paused)
+            return
         self._stop_live()
         wanted = home.ident()
         if not self._ensure(cfg, home.profile, lambda: self.home.ident() != wanted):
@@ -352,6 +374,7 @@ class Service(QtCore.QObject):
             self._gui(lambda: self.overlay.set_paused(True))
         with self.cv:
             self.live, self.live_ident, self.live_paused = pipeline, home.ident(), home.paused
+            self.live_audio = home.ident(overlay=False)
         pipeline.start()
         log(f"{'loaded, paused,' if home.paused else 'listening'} with {profile_name(home.profile)}")
         if cfg["overlay"]["ready_secs"] and not home.paused:
@@ -372,7 +395,7 @@ class Service(QtCore.QObject):
         if self.live is None:
             return
         with self.cv:
-            live, self.live, self.live_ident = self.live, None, None
+            live, self.live, self.live_ident, self.live_audio = self.live, None, None, None
         live.stop()
         self._gui(self._drop_overlay)
 
@@ -503,9 +526,11 @@ class Service(QtCore.QObject):
 
     # GUI thread, via _gui
 
-    def _make_overlay(self, cfg):
+    def _make_overlay(self, cfg, paused=False):
         self._drop_overlay()
         self.overlay = Overlay(cfg)
+        if paused:
+            self.overlay.set_paused(True)
 
     def _drop_overlay(self):
         if self.overlay:

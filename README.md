@@ -55,9 +55,14 @@ under `$XDG_STATE_HOME` if set).
 The menu also has *Translate clipboard image*, *Translate region…*, *Active* (unchecking it
 unloads the profile, checking it loads the last one, like clicking the icon), *Pause listening*
 (stops capturing audio altogether), *Reset listening* (starts over as if just launched: the line
-being heard, the VAD's state and the translation context are forgotten) and *Split channels*
-(like `--split`; kept when switching profiles). Its *Settings* submenu turns *Start on login*
-(`--autostart`) and *Show in application menu* (`--install-desktop`) on and off.
+being heard, the VAD's state and the translation context are forgotten).
+
+*Options* change things until sublay quits, and stay when switching profiles: *Audio source*,
+*Overlay screen*, *Overlay alignment*, *Split channels* (like `--split`), *Translate* and
+*Translate in-progress lines*. They win over the config and the command line. *Settings* are
+saved: *Edit config…* opens `~/.config/sublay/config.toml` (created if missing), the next three
+open the profiles, models and log folders, and *Show in application menu* (`--install-desktop`)
+and *Start on login* (`--autostart`) turn those entries on and off.
 
 `--video` hands its job to a running live mode instead of loading the models a second time. Live
 mode queues it, loads the profile and models it asks for, and the command prints the job's log
