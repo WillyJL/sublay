@@ -10,7 +10,8 @@ import sys
 
 from . import config, core
 
-PATH_OPTIONS = ("--video", "--image", "--live-file", "-o", "--output", "--video-output", "--image-output")
+PATH_OPTIONS = ("--video", "--image", "--live-file", "-o", "--output", "--video-output", "--image-output",
+                "--install-desktop", "--uninstall-desktop")
 
 
 def glue_dash_paths(argv, options):
@@ -82,6 +83,12 @@ def main():
     mode.add_argument("--fetch", nargs="*", metavar="KEY",
                       help="download what is selected now (VAD, STT, llama-server and translator, OCR, LaMa), "
                            "the given model keys, or all models")
+    mode.add_argument("--install-desktop", nargs="?", const="", metavar="PATH",
+                      help="add sublay to the application menu: write a desktop entry starting this sublay to "
+                           "PATH (a file or directory), by default ~/.local/share/applications")
+    mode.add_argument("--uninstall-desktop", nargs="?", const="", metavar="PATH",
+                      help="remove the desktop entry --install-desktop wrote")
+    mode.add_argument("--autostart", choices=["yes", "no"], help="start live mode with the desktop session")
 
     live = ap.add_argument_group("--live options")
     live.add_argument("--live-file", metavar="MEDIA", help="play a media file through the overlay instead of system audio")
@@ -128,8 +135,22 @@ def main():
         ap.error("--video-* options need --video")
     if args.image is None and used("image_"):
         ap.error("--image-* options need --image")
-    if (args.video is not None or args.fetch is not None or args.image is not None) and used("live_"):
+    desktop_mode = args.install_desktop is not None or args.uninstall_desktop is not None or args.autostart
+    if (args.video is not None or args.fetch is not None or args.image is not None or desktop_mode) \
+            and used("live_"):
         ap.error("--live-* options need --live (or no mode)")
+    if desktop_mode:
+        from . import desktop
+        if args.install_desktop is not None:
+            core.log(f"wrote {desktop.install(args.install_desktop or None)}")
+        elif args.uninstall_desktop is not None:
+            path = desktop.uninstall(args.uninstall_desktop or None)
+            core.log(f"removed {path}" if path else "no desktop entry to remove")
+        elif args.autostart == "yes":
+            core.log(f"starting with the session: wrote {desktop.autostart(True)}")
+        else:
+            core.log(f"not starting with the session: no {desktop.autostart(False)}")
+        return
     if args.output is not None and args.video is None and args.image is None:
         ap.error("-o needs --video or --image")
     if args.video_subs_format and args.video_subs not in (None, "file"):

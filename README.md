@@ -17,7 +17,9 @@ download resumes the next time it's needed. Needs a Vulkan driver.
 
 ```sh
 uv tool install git+https://github.com/WillyJL/sublay   # or pipx install git+https://…
-sublay --fetch        # optional: download what's selected now; `all` or model keys for others
+sublay --fetch               # optional: download what's selected now; `all` or model keys for others
+sublay --install-desktop     # optional: add it to the application menu (--uninstall-desktop removes it)
+sublay --autostart yes       # optional: start live mode with the desktop session
 ```
 
 From a checkout, `uv run sublay` runs it without installing anything outside `.venv/`.
@@ -54,7 +56,8 @@ The menu also has *Translate clipboard image*, *Translate region…*, *Active* (
 unloads the profile, checking it loads the last one, like clicking the icon), *Pause listening*
 (stops capturing audio altogether), *Reset listening* (starts over as if just launched: the line
 being heard, the VAD's state and the translation context are forgotten) and *Split channels*
-(like `--split`; kept when switching profiles).
+(like `--split`; kept when switching profiles). Its *Settings* submenu turns *Start on login*
+(`--autostart`) and *Show in application menu* (`--install-desktop`) on and off.
 
 `--video` hands its job to a running live mode instead of loading the models a second time. Live
 mode queues it, loads the profile and models it asks for, and the command prints the job's log

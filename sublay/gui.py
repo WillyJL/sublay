@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 from PyQt6 import QtCore, QtGui, QtSvg, QtWidgets
 
-from . import config, image
+from . import config, desktop, image
 from .core import log
 
 Qt = QtCore.Qt
@@ -461,8 +461,8 @@ def _icon(look="on", alpha=1.0):
 
 class Tray(QtWidgets.QSystemTrayIcon):
     """Live mode's tray icon: translate the clipboard image or a screen region, unload the profile
-    or load the last one, pause or reset listening, pick the profile, quit. Left click pauses or
-    resumes, or loads the last profile, paused, when nothing is loaded."""
+    or load the last one, pause or reset listening, pick the profile, change settings, quit. Left
+    click pauses or resumes, or loads the last profile, paused, when nothing is loaded."""
 
     def __init__(self, cfg, windows, svc):
         super().__init__(_icon("off"))
@@ -496,6 +496,16 @@ class Tray(QtWidgets.QSystemTrayIcon):
             a.setCheckable(True)
             group.addAction(a)
             self.profile_actions[name] = a
+        settings = m.addMenu("Settings")
+        self.autostart_action = settings.addAction("Start on login")
+        self.autostart_action.setCheckable(True)
+        self.autostart_action.triggered.connect(
+            lambda on: self._setting(lambda: desktop.autostart(on), "start on login"))
+        self.desktop_action = settings.addAction("Show in application menu")
+        self.desktop_action.setCheckable(True)
+        self.desktop_action.triggered.connect(
+            lambda on: self._setting(lambda: desktop.install() if on else desktop.uninstall(), "application menu"))
+        settings.aboutToShow.connect(self._refresh_settings)
         m.addSeparator()
         m.addAction("Quit", app().quit)
         m.aboutToShow.connect(self._refresh)
@@ -554,6 +564,21 @@ class Tray(QtWidgets.QSystemTrayIcon):
         if st["error"]:
             tip += f"\n{st['error']}"
         self.setToolTip(tip)
+
+    def _refresh_settings(self):
+        self.autostart_action.setChecked(desktop.autostarts())
+        self.desktop_action.setChecked(desktop.installed())
+
+    def _setting(self, change, what):
+        try:
+            path = change()
+            if path:
+                log(f"{what}: {'wrote' if path.exists() else 'removed'} {path}")
+        except (OSError, SystemExit) as e:
+            msg = e.code if isinstance(e, SystemExit) else str(e)
+            log(f"couldn't change {what}: {msg}")
+            self.showMessage("sublay", f"Couldn't change {what}: {msg}", QtWidgets.QSystemTrayIcon.MessageIcon.Warning)
+        self._refresh_settings()
 
     def _pulse(self):
         frames = self.pulse_frames[self.pulse_look]
