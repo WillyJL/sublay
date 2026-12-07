@@ -1,6 +1,6 @@
 # Model keys below are what `stt.model` / `translate.model` select. Their files are in
 # ~/.local/share/sublay/models ($XDG_DATA_HOME/sublay/models), downloaded from `url` when
-# first needed; `./sublay.py --fetch <key>...` downloads them ahead of time.
+# first needed; `sublay --fetch <key>...` downloads them ahead of time.
 
 [audio]
 # Any PulseAudio/PipeWire source name; @DEFAULT_MONITOR@ follows the default output.

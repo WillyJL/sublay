@@ -1,5 +1,3 @@
-#!/usr/bin/env -S sh -c 'exec "$(dirname "$0")/../sublay.py" -p "$(basename "$0" .toml)" "$@"'
-
 [stt]
 model = "qwen3asr"
 # Exact-match outputs to discard: STT hallucinations on music/silence.

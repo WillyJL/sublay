@@ -1,7 +1,6 @@
-#!/usr/bin/env -S sh -c 'f="$(realpath "$0")"; exec "$(dirname "$f")/.venv/bin/python" "$f" "$@"'
 import argparse
 
-from modules import malloc
+from . import malloc
 
 # Before the imports below, which start threads (numpy's OpenBLAS among them).
 malloc.limit_arenas()
@@ -9,7 +8,7 @@ malloc.limit_arenas()
 import os
 import sys
 
-from modules import config, core
+from . import config, core
 
 PATH_OPTIONS = ("--video", "--image", "--live-file", "-o", "--output", "--video-output", "--image-output")
 
@@ -139,7 +138,7 @@ def main():
         ap.error("--video-subs-track doesn't apply to --video-subs no")
     # Nothing to transcribe or translate: no models, live mode or instance lock needed.
     if args.video is not None and args.video_subs == "no":
-        from modules import video
+        from . import video
         translating = cfg["translate"]["enabled"] and not args.no_translate
         copy_only = not translating or video.chapters_how(cfg, "no", None, args.video_chapters) == "no"
     else:
@@ -148,7 +147,7 @@ def main():
     core.DEBUG = args.debug
     if args.image is not None:
         # Before the lock: with a live instance running, --image is only its client.
-        from modules import control
+        from . import control
         control.run_image(cfg, args.image, args.output, args.image_inpaint)
         return
     # Flags not given are None, not False: a split of False would turn off a profile's split.
@@ -157,7 +156,7 @@ def main():
                            "live_no_partial")}
     if args.video is None and args.fetch is None:
         # Live mode loads nothing until asked, unless the command line picks a setup.
-        from modules import service
+        from . import service
         given = {k: v for k, v in overrides.items() if v not in (None, False)}
         home = service.Home()
         if args.profile is not None or given:
@@ -168,7 +167,7 @@ def main():
         service.run(cfg, home)
         return
     if args.video is not None and not copy_only:
-        from modules import control
+        from . import control
         if control.live(cfg["live"]["port"]):
             # Live mode runs it on its models, loading this profile for it if need be.
             control.run_video(cfg["live"]["port"], {
@@ -184,15 +183,11 @@ def main():
         cfg["video"]["chapters_context"] = args.video_chapters_context
     core.progress_taps.append(core.draw_bar)
     if args.fetch is not None:
-        from modules.fetch import fetch
+        from .fetch import fetch
         fetch(cfg, args.fetch)
         return
     if not copy_only:
         core.load_tc(args.verbose)
-    from modules import video
+    from . import video
     video.run(cfg, args.video_subs or "file", args.video, args.output, args.video_subs_track,
               args.video_subs_format, args.video_chapters)
-
-
-if __name__ == "__main__":
-    main()

@@ -3,7 +3,7 @@ import os
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent
 USER = Path(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) / "sublay"
 # What sublay writes for itself: state.toml, llama-server.log.
 STATE = Path(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")) / "sublay"
@@ -73,7 +73,7 @@ def profiles():
 
 
 def apply(cfg, ov):
-    """Command-line overrides (sublay.py's options, by dest) over a loaded config; only the
+    """Command-line overrides (the command line's options, by dest) over a loaded config; only the
     ones given (not None/False) apply, except split, which False turns off."""
     if ov.get("stt"):
         cfg["stt"]["model"] = ov["stt"]

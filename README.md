@@ -16,31 +16,32 @@ llama.cpp release. Progress shows in the console and the tray tooltip. An interr
 download resumes the next time it's needed. Needs a Vulkan driver.
 
 ```sh
-uv sync
-./sublay.py --fetch        # optional: download what's selected now; `all` or model keys for others
+uv tool install git+https://github.com/WillyJL/sublay   # or pipx install git+https://…
+sublay --fetch        # optional: download what's selected now; `all` or model keys for others
 ```
+
+From a checkout, `uv run sublay` runs it without installing anything outside `.venv/`.
 
 `[translate.server] binary` runs a llama-server of your own instead (CUDA, ROCm, a newer build).
 
 ## Usage
 
 ```sh
-./sublay.py                            # live mode (same as --live), nothing loaded yet; Ctrl+C to quit
-./sublay.py -p jpn                     # live mode with profiles/jpn.toml merged over config.toml
-./sublay.py -p jpn --translator vntl
-./sublay.py --live-file clip.mkv       # feed a media file instead of system audio
-./sublay.py --split                    # left and right channels as separate speakers
-./sublay.py --live-no-partial          # only translate finished lines
-./sublay.py --debug                    # log partials, drops and join decisions
-./profiles/jpn.toml --video clip.mkv   # same as ./sublay.py -p jpn --video clip.mkv
+sublay                            # live mode (same as --live), nothing loaded yet; Ctrl+C to quit
+sublay -p jpn                     # live mode with the jpn profile merged over config.toml
+sublay -p jpn --translator vntl
+sublay --live-file clip.mkv       # feed a media file instead of system audio
+sublay --split                    # left and right channels as separate speakers
+sublay --live-no-partial          # only translate finished lines
+sublay --debug                    # log partials, drops and join decisions
 ```
 
 ### Live mode
 
 Live mode is made to run in the background all the time (start it with your session). Plain
-`./sublay.py` loads nothing: no models, no llama-server, no audio capture, just a tray icon
+`sublay` loads nothing: no models, no llama-server, no audio capture, just a tray icon
 and the local server for images, the browser extension and `--video`. Pick what to load from
-the tray's *Profile* menu: *Default* (`config.toml` alone), one of `profiles/`, or *Disable*
+the tray's *Profile* menu: *Default* (`config.toml` alone), one of the profiles, or *Disable*
 to unload again; a profile picked there loads with listening paused, until you click the
 icon. `-p` or any model option on the command line loads that setup at startup, listening.
 
@@ -70,14 +71,14 @@ These run as fast as the GPU allows, with no overlay (in live mode when that's r
 above). After transcribing, every line is retranslated knowing the lines that follow it.
 
 ```sh
-./sublay.py --video clip.mkv                       # clip.eng.vtt, clip.mul.vtt, clip.jpn.vtt
-./sublay.py --video clip.mkv --video-subs-track translation --video-subs-format ass  # just clip.eng.ass
-./sublay.py --video clip.mkv -o out.mp4            # out.eng.vtt, out.mul.vtt, out.jpn.vtt and out.mp4
-./sublay.py --video clip.mkv --video-subs embed    # clip.subbed.mkv, all tracks added
-./sublay.py --video clip.mp4 --video-subs burn     # clip.burned.mp4 with the combined track
-./sublay.py --video clip.mkv --video-subs no -o clip.mp4  # no subtitles, just clip.mp4
-./sublay.py --video clip.mkv --video-subs no       # just the chapter titles, in clip.chapters.txt
-./sublay.py --video talk.mp3 -o talk.mp4           # talk.*.vtt and talk.mp4, the cover art as picture
+sublay --video clip.mkv                       # clip.eng.vtt, clip.mul.vtt, clip.jpn.vtt
+sublay --video clip.mkv --video-subs-track translation --video-subs-format ass  # just clip.eng.ass
+sublay --video clip.mkv -o out.mp4            # out.eng.vtt, out.mul.vtt, out.jpn.vtt and out.mp4
+sublay --video clip.mkv --video-subs embed    # clip.subbed.mkv, all tracks added
+sublay --video clip.mp4 --video-subs burn     # clip.burned.mp4 with the combined track
+sublay --video clip.mkv --video-subs no -o clip.mp4  # no subtitles, just clip.mp4
+sublay --video clip.mkv --video-subs no       # just the chapter titles, in clip.chapters.txt
+sublay --video talk.mp3 -o talk.mp4           # talk.*.vtt and talk.mp4, the cover art as picture
 ```
 
 `-o` is always the output video, whatever `--video-subs` is: subtitle files are named after it
@@ -115,14 +116,15 @@ measures as visually the same as the source (VMAF 95 over a few samples), and co
 as-is. Videos under 540 lines are upscaled to 540 first so the subtitles stay legible.
 Defaults are under `[video]` in `config.toml`.
 
-Everything else (models, VAD timing, overlay look/position) is in `config.toml`. Profiles in
-`profiles/` override just the parts that differ. A profile can build on another with a top-level
+Everything else (models, VAD timing, overlay look/position) is in
+[`sublay/config.toml`](sublay/config.toml). Profiles in [`sublay/profiles/`](sublay/profiles)
+override just the parts that differ. A profile can build on another with a top-level
 `extends = "NAME"`: it's merged over that profile (which can extend another in turn) the same
 way, so tables merge and other values, lists included, replace.
 `~/.config/sublay/config.toml` and `~/.config/sublay/profiles/` (under `$XDG_CONFIG_HOME` if
-set) are merged over the repo's the same way: a profile there with the name of one in the repo
+set) are merged over sublay's own the same way: a profile there with the name of one of sublay's
 overrides it, and is what a profile extending that name gets, while new names add profiles.
-`./sublay.py -p NAME --fetch` downloads a profile's models ahead of time.
+`sublay -p NAME --fetch` downloads a profile's models ahead of time.
 
 ### Text in images
 
@@ -131,12 +133,12 @@ llama-server as the subtitles, erased and drawn back in English. Furigana are er
 their text, and text the OCR isn't sure about (most sound effects) is left alone.
 
 ```sh
-./sublay.py --image page.png               # show it translated in a window
-./sublay.py --image page.png -o out.png    # write the translated image instead
-./sublay.py --image -                      # read the image from stdin
-./sublay.py --image clip                   # the image on the clipboard
-./sublay.py --image region                 # drag over part of the screen; the result covers it
-./sublay.py --image page.png --image-inpaint lama  # erase with LaMa everywhere (auto, fill, lama)
+sublay --image page.png               # show it translated in a window
+sublay --image page.png -o out.png    # write the translated image instead
+sublay --image -                      # read the image from stdin
+sublay --image clip                   # the image on the clipboard
+sublay --image region                 # drag over part of the screen; the result covers it
+sublay --image page.png --image-inpaint lama  # erase with LaMa everywhere (auto, fill, lama)
 ```
 
 With a live instance running, `--image` hands the image to it and returns at once, translated
