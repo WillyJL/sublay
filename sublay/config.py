@@ -4,6 +4,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+ICON = ROOT / "icons" / "sublay.svg"
 USER = Path(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) / "sublay"
 # What sublay writes for itself: state.toml, llama-server.log.
 STATE = Path(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")) / "sublay"

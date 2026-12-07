@@ -524,6 +524,7 @@ def run(base_cfg, home):
     """home: what to load at startup (Home(), nothing, unless a profile or overrides were given)."""
     lock = core.live_instance()  # held until exit
     app = QtWidgets.QApplication(sys.argv)
+    gui.setup(app)
     # Result windows and the tray come and go; only Quit or a signal ends live mode.
     app.setQuitOnLastWindowClosed(False)
     svc = Service(base_cfg, home)

@@ -11,7 +11,7 @@ import urllib.parse
 
 os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6 import QtCore, QtGui, QtSvg, QtWidgets
 
 from . import config, image
 from .core import log
@@ -23,7 +23,13 @@ def app():
     """The QApplication, created if there's none yet."""
     if QtWidgets.QApplication.instance() is None:
         app.created = QtWidgets.QApplication(["sublay"])
+        setup(app.created)
     return QtWidgets.QApplication.instance()
+
+
+def setup(qapp):
+    qapp.setWindowIcon(QtGui.QIcon(str(config.ICON)))
+    qapp.setDesktopFileName("sublay")
 
 
 def _file_url(text):
@@ -427,23 +433,20 @@ class Windows(QtCore.QObject):
         return len(self.windows)
 
 
+_LOOKS = {"on": "#ffe9a8", "paused": "#b3a476", "job": "#9cc3ec", "off": "#9a9a9a"}
+
+
 def _icon(look="on", alpha=1.0):
     """on: yellow; paused: dimmed yellow with a pause mark; job: blue, --video jobs running (or
     just ran, see [live] grace_secs); off: grey. alpha fades it, for the pulse while loading."""
+    # The icon's background colour is the "on" one.
+    svg = config.ICON.read_text().replace("#ffe9a8", _LOOKS[look])
     pm = QtGui.QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QtGui.QPainter(pm)
     p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
     p.setOpacity(alpha)
-    p.setBrush(QtGui.QColor({"on": "#ffe9a8", "paused": "#b3a476", "job": "#9cc3ec", "off": "#9a9a9a"}[look]))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.drawRoundedRect(4, 4, 56, 56, 12, 12)
-    f = p.font()
-    f.setPixelSize(40)
-    f.setBold(True)
-    p.setFont(f)
-    p.setPen(QtGui.QColor("#202020"))
-    p.drawText(QtCore.QRect(0, 0, 64, 64), Qt.AlignmentFlag.AlignCenter, "訳")
+    QtSvg.QSvgRenderer(svg.encode()).render(p)
     if look == "paused":
         p.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 3))
         p.setBrush(QtGui.QColor("#202020"))
