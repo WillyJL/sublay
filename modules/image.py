@@ -125,7 +125,8 @@ class Progress:
     def text(self):
         with self.lock:
             if not self.stage:
-                return None
+                # Models this image needs are downloaded before the first stage.
+                return fetch.current
             before, share = 0, 100
             for stage, share in self.STAGES.items():
                 if stage == self.stage:
@@ -196,15 +197,14 @@ def _model_path(cfg, key):
     return str(fetch.model(models[key], key))
 
 
-def ocr(cfg, bgr, progress=None):
+def ocr(bgr, models, progress=None):
     """Detected text boxes, with recognition scores; nothing filtered yet. Progress: detection is
-    the first third, recognition the rest."""
+    the first third, recognition the rest. models: the detection and recognition model paths."""
     progress = progress or Progress()
     progress.start("identifying boxes", 3)
     from rapidocr.ch_ppocr_rec import TextRecInput
     from rapidocr.utils.process_img import get_rotate_crop_image
-    im = cfg["image"]
-    det_path, rec_path = _model_path(cfg, im["ocr_det"]), _model_path(cfg, im["ocr_rec"])
+    det_path, rec_path = models
     with _ocr_lock:
         eng = _engine(det_path, rec_path)
         det = eng(bgr, use_rec=False)
@@ -415,13 +415,12 @@ def _grow(b, pad):
 LOOK_SHARE, LAMA_TILE_COST, TELEA_COST = 40, 10, 1
 
 
-def erase(cfg, rgba, blocks, progress=None):
+def erase(cfg, rgba, blocks, lama, progress=None):
     """Paints out the blocks' text (and furigana) in place: flat surroundings are filled with their
-    median colour, the rest inpainted. Sets each block's bg and ink colours."""
+    median colour, the rest inpainted. Sets each block's bg and ink colours. lama: _lama(cfg)."""
     progress = progress or Progress()
     progress.start("inpainting", 100)
     max_std = cfg["image"]["fill_max_std"]
-    lama = _lama(cfg)
     always_lama = lama is not None and cfg["image"]["inpaint"] == "lama"
     H, W = rgba.shape[:2]
     orig = rgba.copy()
@@ -843,13 +842,16 @@ def translate_image(data, cfg, port, progress=None):
     """Image bytes -> Result with the translated image as PNG. Needs a QGuiApplication. progress:
     a Progress to keep up to date."""
     progress = progress or Progress()
+    # Downloaded before any stage begins, so the percentage and time left run uninterrupted.
+    ocr_models = _model_path(cfg, cfg["image"]["ocr_det"]), _model_path(cfg, cfg["image"]["ocr_rec"])
+    lama = _lama(cfg)
     t0 = time.time()
     rgba = load(data)
     h, w = rgba.shape[:2]
     # Transparent areas read as white, as most viewers show them.
     a = rgba[:, :, 3:4].astype(np.float32) / 255
     rgb = (rgba[:, :, :3] * a + 255 * (1 - a)).astype(np.uint8)
-    boxes = ocr(cfg, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), progress)
+    boxes = ocr(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), ocr_models, progress)
     t_ocr = time.time() - t0
     im = cfg["image"]
     skip = set(cfg["translate"]["skip_languages"])
@@ -875,7 +877,7 @@ def translate_image(data, cfg, port, progress=None):
             log(f"  {bl.source} -> {out}")
     t_tr = time.time() - t0 - t_ocr
     todo = [bl for bl in blocks if bl.translation]
-    erase(cfg, rgba, todo, progress)
+    erase(cfg, rgba, todo, lama, progress)
     qimg = QtGui.QImage(rgba.data, w, h, 4 * w, QtGui.QImage.Format.Format_RGBA8888).copy()
     draw(cfg, qimg, todo, [bl.bounds() for bl in blocks] + [_bounds([b.quad]) for b in left])
     buf = QtCore.QBuffer()
