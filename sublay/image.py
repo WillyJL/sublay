@@ -31,6 +31,10 @@ VERTICAL_RATIO = 1.5
 LINE_GAP = 0.6
 LINE_SIZE_RATIO = 1.6
 LINE_OVERLAP = 0.3
+# Lines starting within this × the line height of a block's left edge are left-aligned; a line
+# that left room for the next one's first word and a space this wide ended its paragraph.
+PARAGRAPH_ALIGN = 0.5
+PARAGRAPH_SPACE = 0.3
 # Furigana: kana whose short side is under this × the text it sits against.
 FURIGANA_RATIO = 0.55
 MIN_FONT_PX = 10
@@ -73,6 +77,9 @@ class Block:
     vertical: bool
     source: str = ""
     translation: str = ""
+    # Set on paragraphs split out of a left-aligned column: drawn left-aligned, at the column's
+    # line height, so its lines keep their indent and size whatever their ascenders/descenders.
+    column_size: float = None
     # Furigana on the block's text: erased with it, never translated.
     ruby: list = field(default_factory=list)
     # Filled in when erasing.
@@ -306,6 +313,42 @@ def _between(a, b, others):
     return False
 
 
+def _first_word(b):
+    """Width the first word of line b takes."""
+    return b.w * len(b.text.split()[0]) / len(b.text)
+
+
+def _paragraphs(lines, angle, everything):
+    """A horizontal block's lines (in reading order, framed at angle) split where one ended on a
+    hard break rather than wrapping: in left-aligned text, when the next line's first word would
+    have fit in the room left at its end. That room is up to the right edge of all similar lines
+    starting at the same left edge (the column; chat messages, lists). Only between lines in
+    scripts with spaces: CJK layouts break lines by design, and English needs more room than
+    CJK, which a block cut into lines leaves it without."""
+    if lines[0].vertical or len(lines) < 2:
+        return [lines], None
+    size = float(np.median([b.size for b in lines]))
+    left = float(np.median([b.x for b in lines]))
+    column = [c for c in everything if not c.vertical and abs(c.angle - angle) <= SAME_ANGLE_DEG]
+    for c in column:
+        _frame(c, angle)
+    mates = [c for c in column
+             if abs(c.x - left) < PARAGRAPH_ALIGN * size and max(c.h, size) < LINE_SIZE_RATIO * min(c.h, size)]
+    right = max([c.x + c.w for c in mates] + [b.x + b.w for b in lines])
+    column_size = float(np.median([c.h for c in mates])) if mates else size
+    for c in column:
+        _frame(c, c.angle)
+    out = [[lines[0]]]
+    for a, b in zip(lines, lines[1:]):
+        aligned = abs(a.x - left) < PARAGRAPH_ALIGN * size and abs(b.x - left) < PARAGRAPH_ALIGN * size
+        room = right - (a.x + a.w)
+        spaced = not any(core._wide(c) for c in a.text + b.text)
+        if aligned and spaced and room > _first_word(b) + PARAGRAPH_SPACE * size:
+            out.append([])
+        out[-1].append(b)
+    return out, column_size if len(out) > 1 else None
+
+
 def group(boxes, obstacles=()):
     """Merges lines into blocks, each in reading order, and orders the blocks. Lines don't join
     across any of obstacles (other text left as it is) or each other."""
@@ -345,7 +388,11 @@ def group(boxes, obstacles=()):
         vertical = members[0].vertical
         # Columns read right to left, lines top to bottom.
         members.sort(key=(lambda b: -(b.x + b.w)) if vertical else (lambda b: b.y))
-        blocks.append(Block(members, angle, vertical, _join_text([b.text for b in members])))
+        parts, column_size = _paragraphs(members, angle, [*boxes, *obstacles])
+        for part in parts:
+            blocks.append(Block(part, angle, vertical, _join_text([b.text for b in part]), column_size=column_size))
+        for b in members:
+            _frame(b, angle)
 
     vertical_chars = sum(len(b.source) for b in blocks if b.vertical)
     right_to_left = vertical_chars > sum(len(b.source) for b in blocks) / 2
@@ -751,7 +798,7 @@ def draw(cfg, img, blocks, others):
     for bl in blocks:
         if not bl.translation:
             continue
-        size = float(np.median([b.size for b in bl.boxes]))
+        size = bl.column_size or float(np.median([b.size for b in bl.boxes]))
         pad = 0.1 * size
         x, y, w, h = bl.frame_rect()
         x, y, w, h = x - pad, y - pad, w + 2 * pad, h + 2 * pad
@@ -763,8 +810,8 @@ def draw(cfg, img, blocks, others):
         if w < 2 or h < 2:
             continue
         turn = turn_by if bl.vertical else 0
-        align = A.AlignHCenter
-        if not bl.vertical and len(bl.boxes) > 1:
+        align = A.AlignLeft if bl.column_size else A.AlignHCenter
+        if not bl.vertical and len(bl.boxes) > 1 and not bl.column_size:
             lefts = [b.x for b in bl.boxes]
             rights = [b.x + b.w for b in bl.boxes]
             if np.std(lefts) < 0.25 * size < np.std(rights):
