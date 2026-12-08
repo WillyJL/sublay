@@ -1,0 +1,108 @@
+"""Result windows' selectable text, and the models window."""
+from PyQt6 import QtCore, QtTest, QtWidgets
+
+from sublay import fetch, gui, image
+
+P = QtCore.QPointF
+Qt = QtCore.Qt
+
+BLOCKS = [
+    [{"quad": [[0, 0], [100, 0], [100, 10], [0, 10]], "text": "hello world "},
+     {"quad": [[0, 12], [50, 12], [50, 22], [0, 22]], "text": "again"}],
+    [{"quad": [[200, 0], [200, 100], [190, 100], [190, 0]], "text": "縦書き"}],
+]
+
+
+def test_text_layer_selection(qapp):
+    layer = gui.TextLayer(BLOCKS)
+    assert layer.text(*layer.everything()) == "hello world again\n縦書き"
+    a, b = layer.position(P(30, 5)), layer.position(P(195, 60))
+    assert a[0] == 0 and b == (2, 2)
+    assert layer.text(b, a) == layer.text(a, b)
+    assert layer.text(a, b).endswith("world again\n縦書")
+    assert layer.line_at(P(195, 50)) == 2 and layer.line_at(P(150, 50)) is None
+    # Outside every line: the nearest one's nearest end.
+    assert layer.position(P(-50, 5)) == (0, 0)
+    polys = layer.highlight((0, 0), (0, 5))
+    assert len(polys) == 1 and polys[0].boundingRect().left() == 0 and polys[0].boundingRect().right() < 100
+
+
+def test_text_layer_words(qapp):
+    layer = gui.TextLayer(BLOCKS + [[{"quad": [[0, 50], [120, 50], [120, 60], [0, 60]], "text": "東京へ行きます"}]])
+    assert layer.word(P(80, 5)) == ((0, 6), (0, 11))
+    a, b = layer.word(P(10, 5))
+    assert layer.text(a, b) == "hello"
+    # Past the end of a line: its last word, not the space that joins it to the next.
+    assert layer.text(*layer.word(P(99, 5))) == "world"
+    a, b = layer.word(P(5, 55))
+    assert a == (3, 0) and 0 < b[1] < 7
+
+
+def result(translated):
+    return image.Result(b"", 300, 120, [
+        {"box": [0, 0, 100, 22], "quads": [l["quad"] for l in BLOCKS[0]], "vertical": False,
+         "source": "hello world again", "translation": "Bonjour" if translated else None,
+         "lines": BLOCKS[0], "drawn": [{"quad": [[0, 0], [60, 0], [60, 20], [0, 20]], "text": "Bonjour"}]},
+        {"box": [190, 0, 10, 100], "quads": [l["quad"] for l in BLOCKS[1]], "vertical": True,
+         "source": "縦書き", "translation": None, "lines": BLOCKS[1], "drawn": []},
+    ])
+
+
+def test_result_window_selects_like_text(qapp):
+    original = image.QtGui.QImage(300, 120, image.QtGui.QImage.Format.Format_RGBA8888)
+    w = gui.ResultWindow(original, "test")
+    w.resize(300, 120)
+    w.set_result(result(True))
+    # No PNG to decode here: stand in the original for the translated image.
+    w.translated = original.copy()
+    w._relayer()
+    assert [l["text"] for l in w.layer.lines] == ["Bonjour", "縦書き"]
+    QtTest.QTest.mousePress(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(2, 5))
+    QtTest.QTest.mouseMove(w, QtCore.QPoint(195, 99))
+    QtTest.QTest.mouseRelease(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(195, 99))
+    assert w._selected() == "Bonjour\n縦書き"
+    # A click deselects, and doesn't toggle the original.
+    QtTest.QTest.mouseClick(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(150, 60))
+    assert not w.show_original and w.anchor is None
+    QtTest.QTest.keyClick(w, Qt.Key.Key_Space)
+    assert w.show_original
+    assert [l["text"] for l in w.layer.lines] == ["hello world ", "again", "縦書き"]
+    # Double-click a word (Qt sends press, release, double click, release), then drag on by
+    # whole words before letting go.
+    at = QtCore.QPoint(80, 5)
+    QtTest.QTest.mouseClick(w, Qt.MouseButton.LeftButton, pos=at)
+    QtTest.QTest.mouseDClick(w, Qt.MouseButton.LeftButton, pos=at)
+    assert w._selected() == "world"
+    QtTest.QTest.mouseMove(w, QtCore.QPoint(20, 17))
+    QtTest.QTest.mouseRelease(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(20, 17))
+    assert w._selected() == "world again"
+    w.close()
+
+
+def test_result_window_nothing_translated(qapp):
+    w = gui.ResultWindow(image.QtGui.QImage(300, 120, image.QtGui.QImage.Format.Format_RGBA8888), "test")
+    w.set_result(result(False))
+    assert w.message == "nothing to translate" and w.translated is None
+    w._select_all()
+    assert w._selected() == "hello world again\n縦書き"
+    w.close()
+
+
+def test_models_window(qapp, monkeypatch):
+    fetch.MODELS.mkdir(parents=True)
+    (fetch.MODELS / "mystery.bin").write_bytes(b"x" * 5000)
+    vad = fetch.path(gui.config.load()["stt"]["models"]["silero"])
+    vad.write_bytes(b"x" * 3_000_000)
+    w = gui.ModelsWindow()
+    rows = [[w.tree.topLevelItem(i).text(c) for c in range(4)] for i in range(w.tree.topLevelItemCount())]
+    assert rows[0][:2] == ["silero", "3.0 MB"] and "Default" in rows[0][2]
+    assert rows[1] == ["(not in the config)", "5 kB", "", "mystery.bin"]
+    assert not w.delete.isEnabled()
+    w.tree.topLevelItem(0).setSelected(True)
+    asked = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question",
+                        lambda *a: asked.append(a[2]) or QtWidgets.QMessageBox.StandardButton.Yes)
+    w._delete()
+    assert not vad.exists() and "downloaded again when next needed" in asked[0]
+    assert w.tree.topLevelItemCount() == 1
+    w.close()

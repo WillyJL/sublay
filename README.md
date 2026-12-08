@@ -22,7 +22,8 @@ sublay --install-desktop     # optional: add it to the application menu (--unins
 sublay --autostart yes       # optional: start live mode with the desktop session
 ```
 
-From a checkout, `uv run sublay` runs it without installing anything outside `.venv/`.
+From a checkout, `uv run sublay` runs it without installing anything outside `.venv/`, and
+`uv run pytest` runs the tests (no models, GPU or display needed).
 
 `[translate.server] binary` runs a llama-server of your own instead (CUDA, ROCm, a newer build).
 `[translate.server] url` uses one that's already running elsewhere, such as on a GPU server on
