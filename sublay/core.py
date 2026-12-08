@@ -1080,15 +1080,42 @@ def chat(port, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=Non
         conn.close()
 
 
-def wants_translation(text, skip):
+def wants_translation(text, skip, ascii_is_english=True):
     """Only text with letters, and not text already in a skipped language (for English: Latin
-    letters only)."""
+    letters only, unless ascii_is_english is off; see reads_english)."""
     letters = [c for c in unicodedata.normalize("NFKC", text) if c.isalpha()]
     if not letters:
         return False
-    if "en" in skip and all(c.isascii() for c in letters):
+    if "en" in skip and ascii_is_english and all(c.isascii() for c in letters):
         return False
     return True
+
+
+# Common in English, rare as words in other Latin-script languages (no "a", "do", "no", "in").
+ENGLISH_WORDS = frozenset("""
+the and of to is it you that for with this was are be have not on at by from or but they we he
+she i my your what all can will just if there their his her has had were been would about which
+when out up how don't it's i'm get got like do does did
+""".split())
+ENGLISH_MIN_SHARE = 0.15
+ENGLISH_MIN_WORDS = 12
+
+
+def reads_english(texts):
+    """Whether ASCII-only texts, together, read as English rather than another language written
+    without accents: enough of their words are common English ones. Too few words to tell
+    counts as not English, which only costs translating them."""
+    words = re.findall(r"[a-z]+(?:'[a-z]+)?", " ".join(texts).lower())
+    if len(words) < ENGLISH_MIN_WORDS:
+        return False
+    return sum(w in ENGLISH_WORDS for w in words) >= ENGLISH_MIN_SHARE * len(words)
+
+
+def same_text(a, b):
+    """Equal but for case, spacing and punctuation: a translation that echoed its source."""
+    def norm(t):
+        return "".join(c for c in unicodedata.normalize("NFKC", t).casefold() if c.isalnum())
+    return norm(a) == norm(b)
 
 
 class ListTranslator:

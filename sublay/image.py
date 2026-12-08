@@ -862,8 +862,10 @@ def translate_image(data, cfg, port, progress=None):
     furi = _furigana(kept)
     boxes_kept = kept
     kept = [b for i, b in enumerate(kept) if i not in furi]
-    left = [b for b in kept if not core.wants_translation(b.text, skip)]
-    blocks = group([b for b in kept if core.wants_translation(b.text, skip)], left)
+    english = core.reads_english([b.text for b in kept if not core.wants_translation(b.text, skip)])
+    wanted = {id(b) for b in kept if core.wants_translation(b.text, skip, english)}
+    left = [b for b in kept if id(b) not in wanted]
+    blocks = group([b for b in kept if id(b) in wanted], left)
     owner = {id(b): bl for bl in blocks for b in bl.boxes}
     for i, base in furi.items():
         if bl := owner.get(id(base)):
@@ -873,8 +875,10 @@ def translate_image(data, cfg, port, progress=None):
     if blocks:
         tr = ImageTranslator(cfg, port)
         for bl, out in zip(blocks, tr.translate([bl.source for bl in blocks], progress)):
-            bl.translation = out
-            log(f"  {bl.source} -> {out}")
+            # Already English (sent along when the image's plain-ASCII text didn't read as
+            # English): left as it is.
+            bl.translation = "" if core.same_text(out, bl.source) else out
+            log(f"  {bl.source} -> {out}{' (unchanged)' if not bl.translation and out else ''}")
     t_tr = time.time() - t0 - t_ocr
     todo = [bl for bl in blocks if bl.translation]
     erase(cfg, rgba, todo, lama, progress)
