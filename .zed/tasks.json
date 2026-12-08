@@ -1,0 +1,28 @@
+[
+  {
+    "label": "sublay: live mode",
+    "command": "uv run sublay",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "allow_concurrent_runs": false
+  },
+  {
+    "label": "sublay: tests",
+    "command": "uv run pytest",
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "sublay: ruff check --fix",
+    "command": "uv run ruff check --fix sublay tests",
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "sublay: ruff format",
+    "command": "uv run ruff format sublay tests",
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "sublay: install as a uv tool (editable, reinstall)",
+    "command": "uv tool install --reinstall --editable .",
+    "cwd": "$ZED_WORKTREE_ROOT"
+  }
+]
