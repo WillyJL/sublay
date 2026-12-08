@@ -133,6 +133,14 @@ unwrap_asterisks = true
 skip_languages = ["en"]
 
 [translate.server]
+# A llama-server already running elsewhere, such as a GPU server on the LAN: "http://HOST:PORT"
+# (https and a path prefix work too). sublay then starts none of its own and downloads neither
+# it nor the translator's model file; the server must be serving the model `translate.model`
+# describes, whose prompts and sampling are still used. The options after api_key are for the
+# server sublay starts itself. "" = start one.
+url = ""
+# Sent as a bearer token to the server at `url`, for one started with --api-key. "" = none.
+api_key = ""
 # A llama-server of your own (CUDA, ROCm, a newer build); "" = upstream's prebuilt Vulkan one,
 # downloaded when first needed.
 binary = ""

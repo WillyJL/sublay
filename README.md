@@ -25,6 +25,10 @@ sublay --autostart yes       # optional: start live mode with the desktop sessio
 From a checkout, `uv run sublay` runs it without installing anything outside `.venv/`.
 
 `[translate.server] binary` runs a llama-server of your own instead (CUDA, ROCm, a newer build).
+`[translate.server] url` uses one that's already running elsewhere, such as on a GPU server on
+the LAN (`api_key` if it was started with `--api-key`): sublay then starts and downloads no
+llama-server or translator model, and the server must be serving the model `translate.model`
+describes, whose prompts and sampling are still used.
 
 ## Usage
 

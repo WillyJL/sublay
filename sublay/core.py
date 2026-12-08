@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import unicodedata
-import urllib.request
+import urllib.parse
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
@@ -788,17 +788,60 @@ _servers = set()
 atexit.register(lambda: [s.stop() for s in list(_servers)])
 
 
+@dataclass(frozen=True)
+class Endpoint:
+    """Where a llama-server answers: its base URL, and the API key it wants ("" for none)."""
+    url: str
+    api_key: str = ""
+
+    def connect(self, timeout):
+        u = urllib.parse.urlsplit(self.url)
+        cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+        return cls(u.hostname, u.port, timeout=timeout)
+
+    def path(self, path):
+        return urllib.parse.urlsplit(self.url).path.rstrip("/") + path
+
+    def headers(self, **more):
+        return {**({"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}), **more}
+
+    def get(self, path, timeout=5):
+        """(status, body) of a GET; raises OSError when the server can't be reached."""
+        conn = self.connect(timeout)
+        try:
+            conn.request("GET", self.path(path), headers=self.headers())
+            resp = conn.getresponse()
+            return resp.status, resp.read()
+        except http.client.HTTPException as e:
+            raise OSError(str(e)) from None
+        finally:
+            conn.close()
+
+    def status(self, timeout=1):
+        """/health's status: 200 when ready, 503 while loading; None if nothing answers."""
+        try:
+            return self.get("/health", timeout)[0]
+        except OSError:
+            return None
+
+
 class LlamaServer:
     def __init__(self, cfg, key, cancel=None):
         """key: the [translate.models] entry to serve. cancel: stops downloads when it returns
-        true (fetch.Cancelled)."""
+        true (fetch.Cancelled). With [translate.server] url set, it's the server there, which must
+        be serving that model; nothing is started or downloaded."""
         srv = cfg["translate"]["server"]
+        self.proc = None
+        if url := srv.get("url"):
+            self.endpoint = Endpoint(url.rstrip("/"), srv.get("api_key", ""))
+            self._remote(cancel)
+            return
         self.port = srv["port"]
+        self.endpoint = Endpoint(f"http://127.0.0.1:{self.port}")
         # With more than one slot, image jobs run beside subtitles instead of queueing behind them.
         self.parallel = max(1, srv.get("parallel", 1))
         if self.healthy():
             log(f"reusing llama-server already on :{self.port}")
-            self.proc = None
             return
         binary = fetch.llama_server(cfg, cancel)
         model = fetch.model(cfg["translate"]["models"][key], key, cancel)
@@ -823,12 +866,25 @@ class LlamaServer:
             raise
         log("llama-server ready")
 
+    def _remote(self, cancel):
+        """Waits for the server at the URL while it's loading its model."""
+        url = self.endpoint.url
+        told = False
+        while (status := self.endpoint.status(timeout=10)) != 200:
+            if status is None:
+                raise SystemExit(f"no llama-server answers at {url}")
+            if status != 503:
+                raise SystemExit(f"llama-server at {url} answered {status}")
+            if cancel and cancel():
+                raise fetch.Cancelled
+            if not told:
+                log(f"waiting for llama-server at {url} to load its model")
+                told = True
+            time.sleep(0.5)
+        log(f"using llama-server at {url}")
+
     def healthy(self):
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=1) as r:
-                return r.status == 200
-        except OSError:
-            return False
+        return self.endpoint.status() == 200
 
     def stop(self):
         _servers.discard(self)
@@ -848,7 +904,7 @@ LIST_CHUNK_CHARS = 600
 
 
 class Translator(threading.Thread):
-    def __init__(self, cfg, port, sink):
+    def __init__(self, cfg, endpoint, sink):
         super().__init__(daemon=True)
         t = cfg["translate"]
         self.m = t["models"][t["model"]]
@@ -858,7 +914,7 @@ class Translator(threading.Thread):
         self.strip_quotes = self.m.get("strip_quotes", t["strip_quotes"])
         self.strip_notes = self.m.get("strip_notes", t["strip_notes"])
         self.unwrap_asterisks = self.m.get("unwrap_asterisks", t["unwrap_asterisks"])
-        self.port = port
+        self.endpoint = endpoint
         self.slot = SUBTITLE_SLOT
         self.sink = sink
         self.cv = threading.Condition()
@@ -1025,7 +1081,7 @@ class Translator(threading.Thread):
                 for _, ja, en in history)
             prompt += (f"<|start_header_id|>Japanese<|end_header_id|>\n\n{text}<|eot_id|>"
                        "<|start_header_id|>English<|end_header_id|>\n\n")
-            out = chat(self.port, self.m, prompt=prompt, stop=["<|eot_id|>"], abort=abort, slot=self.slot)
+            out = chat(self.endpoint, self.m, prompt=prompt, stop=["<|eot_id|>"], abort=abort, slot=self.slot)
         else:
             fmt = self.m.get("prompt", "{text}")
             system = self.m.get("system")
@@ -1038,13 +1094,13 @@ class Translator(threading.Thread):
                          {"role": "assistant", "content": self._as_context(en)}]
             msgs.append({"role": "user", "content": fmt.format(text=text)})
             # Some models append translator's notes after a blank line.
-            out = chat(self.port, self.m, msgs, stop=["\n\n"], abort=abort, slot=self.slot)
+            out = chat(self.endpoint, self.m, msgs, stop=["\n\n"], abort=abort, slot=self.slot)
         return None if out is None else self._clean(out)
 
 
-def chat(port, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=None, slot=-1, timeout=30,
+def chat(endpoint, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=None, slot=-1, timeout=30,
          on_text=None):
-    """One streamed completion from llama-server for translator model config m: chat messages,
+    """One streamed completion from the llama-server at endpoint for translator model config m: chat messages,
     or a raw prompt for completion-style models. Adds m's sampling (and for chat, request)
     extras. Returns the raw text, or None if abort() turned true while streaming. on_text(text so
     far) is called as it comes in."""
@@ -1059,9 +1115,9 @@ def chat(port, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=Non
                 **m.get("request", {})}
         pick = lambda d: (d.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
     body.update(stream=True, cache_prompt=True, id_slot=slot)
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    conn = endpoint.connect(timeout)
     try:
-        conn.request("POST", path, json.dumps(body), {"Content-Type": "application/json"})
+        conn.request("POST", endpoint.path(path), json.dumps(body), endpoint.headers(**{"Content-Type": "application/json"}))
         resp = conn.getresponse()
         if resp.status != 200:
             raise OSError(f"llama-server HTTP {resp.status}: {resp.read(500).decode(errors='replace')}")
@@ -1130,13 +1186,13 @@ class ListTranslator:
     BRACKETS = re.compile(r"[()（）\[\]［］【】]")
     TRAILING_GROUP = re.compile(r"(?:\s*[(（\[［][^()（）\[\]［］]*[)）\]］])+\s*$")
 
-    def __init__(self, cfg, port, kind, system, slot):
+    def __init__(self, cfg, endpoint, kind, system, slot):
         t = cfg["translate"]
         self.m = m = t["models"][t["model"]]
-        self.port = port
+        self.endpoint = endpoint
         self.slot = slot
         # For its _clean() and vntl's raw prompt format; never started as a thread.
-        self.tr = Translator(cfg, port, Sink())
+        self.tr = Translator(cfg, endpoint, Sink())
         self.tr.slot = slot
         # Brackets are part of short texts (【限定】, [第2話], [Part 2]); only explicit notes go.
         self.tr.strip_notes = False
@@ -1214,7 +1270,7 @@ class ListTranslator:
             if nums := [int(m[1]) for m in self.NUMBERED_START.finditer(text)]:
                 done(min(max(nums) - 1, len(texts)))
 
-        raw = chat(self.port, self.m, msgs, max_tokens=64 + 4 * chars + 8 * len(texts),
+        raw = chat(self.endpoint, self.m, msgs, max_tokens=64 + 4 * chars + 8 * len(texts),
                    slot=self.slot, timeout=120, on_text=seen)
         dlog("list translation:\n" + raw)
         got, last = {}, None
@@ -1247,7 +1303,7 @@ class ListTranslator:
                     msgs += [{"role": "user", "content": self.fmt.format(text=s)},
                              {"role": "assistant", "content": tr}]
                 msgs.append({"role": "user", "content": self.fmt.format(text=text)})
-                t = self._clean(chat(self.port, self.m, msgs, max_tokens=64 + 4 * len(text),
+                t = self._clean(chat(self.endpoint, self.m, msgs, max_tokens=64 + 4 * len(text),
                                      stop=["\n\n"], slot=self.slot, timeout=120))
                 # The system prompt asks for a numbered list; a lone item may still get a "1.".
                 if m := self.NUMBERED.match(t):
@@ -1338,7 +1394,7 @@ class Pipeline:
         self.crosstalk = None
         try:
             if self.server:
-                self.translator = Translator(cfg, self.server.port, sink)
+                self.translator = Translator(cfg, self.server.endpoint, sink)
                 self.translator.start()
             session, stt_lock, uids = engine.stt_model.session(), engine.stt_lock, itertools.count()
             split = cfg["audio"].get("split_channels")

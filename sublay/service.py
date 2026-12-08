@@ -299,12 +299,12 @@ class Service(QtCore.QObject):
             if why := self._unavailable():
                 raise control.Unavailable(why)
             # The user's profile, not a job's: the models are the same, other settings may not be.
-            cfg, port = self._home_config(), self.engine.server.port
+            cfg, endpoint = self._home_config(), self.engine.server.endpoint
             if inpaint:
                 cfg = {**cfg, "image": {**cfg["image"], "inpaint": inpaint}}
             self.image_users += 1
         try:
-            return image.translate_image(data, cfg, port, progress)
+            return image.translate_image(data, cfg, endpoint, progress)
         finally:
             with self.cv:
                 self.image_users -= 1

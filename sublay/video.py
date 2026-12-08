@@ -915,14 +915,14 @@ def chapter_context(chapters, lines, n):
     return out
 
 
-def translate_chapters(cfg, port, chapters, how, lines=(), report=core.progress):
+def translate_chapters(cfg, endpoint, chapters, how, lines=(), report=core.progress):
     """chapters with their titles translated where they need it. how: "translation" (just the
     translation) or "combined" ("Translation (Source)"). lines: (start, text) of what's said, in
     order, the first [video] chapters_context of each chapter going to the model as context."""
     skip = set(cfg["translate"]["skip_languages"])
     todo = [i for i, c in enumerate(chapters) if core.wants_translation(c["title"], skip)]
     log(f"translating {len(todo)} chapter title{'s' * (len(todo) != 1)}")
-    tr = core.ListTranslator(cfg, port, "chapters", cfg["video"]["chapters_system"], core.SUBTITLE_SLOT)
+    tr = core.ListTranslator(cfg, endpoint, "chapters", cfg["video"]["chapters_system"], core.SUBTITLE_SLOT)
     n = cfg["video"]["chapters_context"]
     context = None
     if n and lines:
@@ -1090,12 +1090,12 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
 
     chapter_file = None
 
-    def put_chapters(port, at, lines):
-        """Translates the chapters on the llama-server on port, with lines ((start, text)) said in
+    def put_chapters(endpoint, at, lines):
+        """Translates the chapters on the llama-server at endpoint, with lines ((start, text)) said in
         them as context, as the bar goes from at."""
         nonlocal chapter_file
         end = _share(at, chapter_secs, output_secs)
-        new = translate_chapters(cfg, port, chapters, how, lines, _span(at, end))
+        new = translate_chapters(cfg, endpoint, chapters, how, lines, _span(at, end))
         chapter_file = tmp / "chapters.txt" if out else sidecar
         write_chapters(chapter_file, new)
         if not out:
@@ -1112,7 +1112,7 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
             server = engine.server if engine else core.LlamaServer(cfg, cfg["translate"]["model"])
             try:
                 _check()
-                at = put_chapters(server.port, 0, lines)
+                at = put_chapters(server.endpoint, 0, lines)
             finally:
                 if not engine:
                     server.stop()
@@ -1162,7 +1162,7 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
             at = end
         _check()
         if how != "no":
-            at = put_chapters(pipeline.server.port, at, [(l.start, l.src) for l in lines])
+            at = put_chapters(pipeline.server.endpoint, at, [(l.start, l.src) for l in lines])
     finally:
         pipeline.stop()
     _check()

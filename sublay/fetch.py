@@ -89,9 +89,11 @@ def models(cfg):
 
 
 def used(cfg):
-    """Keys of the models cfg uses: VAD, STT, translator, OCR, and LaMa unless it's never used."""
-    keys = [cfg["vad"]["model"], cfg["stt"]["model"], cfg["translate"]["model"],
-            cfg["image"]["ocr_det"], cfg["image"]["ocr_rec"]]
+    """Keys of the model files cfg uses: VAD, STT, translator (unless a llama-server elsewhere
+    serves it), OCR, and LaMa unless it's never used."""
+    keys = [cfg["vad"]["model"], cfg["stt"]["model"], cfg["image"]["ocr_det"], cfg["image"]["ocr_rec"]]
+    if not cfg["translate"]["server"].get("url"):
+        keys.insert(2, cfg["translate"]["model"])
     if cfg["image"]["inpaint"] != "fill":
         keys.append("lama")
     return keys
@@ -136,11 +138,12 @@ def model_keys():
 
 def fetch(cfg, keys):
     """--fetch. keys: model keys, ["all"] for every model, or [] for what cfg uses (see used())
-    and llama-server."""
+    and llama-server, unless one elsewhere is used."""
     known = models(cfg)
     if not keys:
         keys = used(cfg)
-        llama_server(cfg)
+        if not cfg["translate"]["server"].get("url"):
+            llama_server(cfg)
     elif keys == ["all"]:
         keys = list(known)
     for key in keys:

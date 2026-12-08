@@ -342,9 +342,9 @@ def _write(path, png):
 
 
 def _standalone(cfg, data, title, region, output, lock):
-    """Translates with a llama-server of its own (or one already on the port), which is stopped,
-    and the lock released, as soon as the image is done. Without output, the result window stays
-    up until closed."""
+    """Translates with a llama-server of its own (or one already on the port, or the one at
+    [translate.server] url), which is stopped if it's its own, and the lock released, as soon as
+    the image is done. Without output, the result window stays up until closed."""
     if not cfg["translate"]["enabled"]:
         raise SystemExit("translation is disabled")
 
@@ -353,7 +353,7 @@ def _standalone(cfg, data, title, region, output, lock):
             log(f"translator {cfg['translate']['model']}")
             server = core.LlamaServer(cfg, cfg["translate"]["model"])
             try:
-                return image.translate_image(data, cfg, server.port, progress)
+                return image.translate_image(data, cfg, server.endpoint, progress)
             finally:
                 server.stop()
         except SystemExit as e:

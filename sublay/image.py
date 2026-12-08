@@ -8,7 +8,6 @@ import re
 import threading
 import time
 import unicodedata
-import urllib.request
 from dataclasses import dataclass, field
 
 import cv2
@@ -446,16 +445,16 @@ def group(boxes, apart=frozenset()):
 class ImageTranslator:
     """Translates the blocks of one image at a time on llama-server's image slot."""
 
-    def __init__(self, cfg, port):
-        self.port = port
-        self.tr = core.ListTranslator(cfg, port, "image", cfg["image"]["system"], None)
+    def __init__(self, cfg, endpoint):
+        self.endpoint = endpoint
+        self.tr = core.ListTranslator(cfg, endpoint, "image", cfg["image"]["system"], None)
 
     def _pick_slot(self):
         """The last slot, when the server has more than one; any otherwise."""
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/props", timeout=5) as r:
-                n = json.load(r).get("total_slots", 1)
-        except (OSError, ValueError):
+            status, body = self.endpoint.get("/props")
+            n = json.loads(body).get("total_slots", 1) if status == 200 else 1
+        except (OSError, ValueError, AttributeError):
             n = 1
         return n - 1 if n > 1 else -1
 
@@ -958,7 +957,7 @@ def qimage(data):
     return QtGui.QImage(rgba.data, w, h, 4 * w, QtGui.QImage.Format.Format_RGBA8888).copy()
 
 
-def translate_image(data, cfg, port, progress=None):
+def translate_image(data, cfg, endpoint, progress=None):
     """Image bytes -> Result with the translated image as PNG. Needs a QGuiApplication. progress:
     a Progress to keep up to date."""
     progress = progress or Progress()
@@ -998,7 +997,7 @@ def translate_image(data, cfg, port, progress=None):
         else:
             bl.translation = None
     if blocks:
-        tr = ImageTranslator(cfg, port)
+        tr = ImageTranslator(cfg, endpoint)
         for bl, out in zip(blocks, tr.translate([bl.source for bl in blocks], progress)):
             # Already English (sent along when the image's plain-ASCII text didn't read as
             # English): left as it is.
