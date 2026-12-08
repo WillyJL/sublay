@@ -176,8 +176,9 @@ switches to a Cyrillic recognizer. OCR, erasing and drawing settings are under `
 
 `extension/firefox/` is a Firefox add-on: right-click an image → *Translate image* sends it to the
 running live instance and swaps the translation into the page, at the same size. The menu
-then toggles between *Show original image* and *Show translated image*; hovering the image
-shows the translated text. *Translate image in a window* instead has sublay open the image in
+then toggles between *Show original image* and *Show translated image* (right-clicking its text
+too); hovering the image shows the translated text. The text on it can be selected and copied
+where it's drawn, as in the window. *Translate image in a window* instead has sublay open the image in
 one of its result windows, translating there, like `--image`. It only works while live mode runs with a profile loaded; it's served on
 `127.0.0.1:8738` (`[live] port`; the add-on's preferences take the same port and show whether
 sublay answers).

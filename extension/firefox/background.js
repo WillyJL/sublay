@@ -4,6 +4,8 @@
 
 const DEFAULT_PORT = 8738;
 const MENU = "sublay";
+// The same over the text laid on a translated image, which isn't the image to the browser.
+const MENU_TEXT = "sublay-text";
 const WINDOW = "sublay-window";
 const TITLES = {
   none: "Translate image",
@@ -14,11 +16,12 @@ const TITLES = {
 
 browser.menus.create({ id: MENU, title: TITLES.none, contexts: ["image"] });
 browser.menus.create({ id: WINDOW, title: "Translate image in a window", contexts: ["image"] });
+browser.menus.create({ id: MENU_TEXT, title: TITLES.translated, contexts: ["page", "selection"], visible: false });
 
 let shown = 0;
 
 browser.menus.onShown.addListener(async (info, tab) => {
-  if (!info.contexts.includes("image") || !tab) return;
+  if (!tab || info.targetElementId === undefined) return;
   const id = ++shown;
   let state = "none";
   try {
@@ -27,24 +30,32 @@ browser.menus.onShown.addListener(async (info, tab) => {
       { frameId: info.frameId })) || "none";
   } catch {}
   if (id !== shown || state === "none") return;
-  await browser.menus.update(MENU, { title: TITLES[state], enabled: state !== "busy" });
+  if (info.contexts.includes("image")) {
+    await browser.menus.update(MENU, { title: TITLES[state], enabled: state !== "busy" });
+  } else {
+    await browser.menus.update(MENU_TEXT, { title: TITLES[state], visible: true });
+  }
   browser.menus.refresh();
 });
 
 browser.menus.onHidden.addListener(() => {
   shown++;
   browser.menus.update(MENU, { title: TITLES.none, enabled: true });
+  browser.menus.update(MENU_TEXT, { visible: false });
 });
 
 browser.menus.onClicked.addListener(async (info, tab) => {
   if (!tab) return;
-  if (info.menuItemId === MENU) await translateInPage(info, tab);
+  if (info.menuItemId === MENU || info.menuItemId === MENU_TEXT) await translateInPage(info, tab);
   else if (info.menuItemId === WINDOW) await translateInWindow(info, tab);
 });
 
-const inject = (info, tab) => browser.tabs.executeScript(tab.id, {
-  file: "content.js", frameId: info.frameId, matchAboutBlank: true, runAt: "document_start",
-});
+const inject = async (info, tab) => {
+  const where = { frameId: info.frameId, matchAboutBlank: true, runAt: "document_start" };
+  // Through the extension, so the page's CSP can't block it: what the CSSOM can't set.
+  await browser.tabs.insertCSS(tab.id, { file: "content.css", ...where });
+  await browser.tabs.executeScript(tab.id, { file: "content.js", ...where });
+};
 
 const port = async () => (await browser.storage.local.get("port")).port || DEFAULT_PORT;
 
