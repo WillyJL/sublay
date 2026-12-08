@@ -1127,6 +1127,8 @@ class ListTranslator:
     NUMBERED_START = re.compile(r"^\s*(\d+)\s*[.)．、:：]", re.M)
     EMPHASIS = re.compile(r"(\*{1,2})([^*\n]+?)\1")
     NOTE = re.compile(r"\s*[(（\[](?:(?:TL|translator'?s?|translation)\s*)?notes?\b.*$", re.I)
+    BRACKETS = re.compile(r"[()（）\[\]［］【】]")
+    TRAILING_GROUP = re.compile(r"(?:\s*[(（\[［][^()（）\[\]［］]*[)）\]］])+\s*$")
 
     def __init__(self, cfg, port, kind, system, slot):
         t = cfg["translate"]
@@ -1157,7 +1159,7 @@ class ListTranslator:
         first n come back. context: a note for each text ("" for none), put in the system prompt
         after context_intro, numbered like the texts of each request; see takes_context."""
         if self.m["style"] == "vntl":
-            return self._one_by_one(texts, [], done)
+            return [self._unnote(s, t) for s, t in zip(texts, self._one_by_one(texts, [], done))]
         out, history = [], []
         for chunk in self._chunks(texts):
             notes = context[len(out):len(out) + len(chunk)] if context and self.takes_context else []
@@ -1169,10 +1171,19 @@ class ListTranslator:
             if got is None:
                 dlog(f"numbered list didn't come back whole; {len(chunk)} items one by one")
                 got = self._one_by_one(chunk, history, lambda n: done(len(out) + n), self.system)
+            got = [self._unnote(s, t) for s, t in zip(chunk, got)]
             history = list(zip(chunk, got))
             out += got
             done(len(out))
         return out
+
+    @classmethod
+    def _unnote(cls, src, out):
+        """out without bracketed groups at its end when src has no brackets at all: the model's
+        own asides ("... (likely referring to ...)"). Kept when they're all there is."""
+        if cls.BRACKETS.search(src):
+            return out
+        return cls.TRAILING_GROUP.sub("", out) or out
 
     @staticmethod
     def _chunks(texts):
