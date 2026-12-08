@@ -349,7 +349,7 @@ def main():
                 },
             )
             return
-    lock = None if copy_only else core.single_instance()  # held until exit
+    _lock = None if copy_only else core.single_instance()  # held until exit
     config.apply(cfg, overrides)
     if args.video_chapters_context is not None:
         cfg["video"]["chapters_context"] = args.video_chapters_context

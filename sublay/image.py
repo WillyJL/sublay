@@ -5,7 +5,6 @@ import collections
 import io
 import json
 import math
-import re
 import threading
 import time
 import unicodedata
@@ -931,7 +930,7 @@ def draw(cfg, img, blocks, others):
         max_px = size * 0.85
 
         def fit(w, h, min_px=MIN_FONT_PX):
-            return _fit(f, bl.translation, *((h, w) if turn else (w, h)), max_px, flags, min_px)
+            return _fit(f, bl.translation, *((h, w) if turn else (w, h)), max_px, flags, min_px)  # noqa: B023
 
         px = fit(w, h)
         if px is None and bl.angle == 0:

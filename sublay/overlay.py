@@ -8,7 +8,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from . import core
-from .core import log
 
 
 class Bridge(QtCore.QObject):
@@ -134,7 +133,7 @@ class Overlay(QtWidgets.QWidget):
         draft = shown[-1] if shown and shown[-1]["draft"] else None
         visible = [v for v in shown if not v["draft"]][-len(self.rows) :]
         visible = [None] * (len(self.rows) - len(visible)) + visible
-        for (src, tr, scale), v in zip(self.rows, visible):
+        for (src, tr, _), v in zip(self.rows, visible):
             self._align(src, v["side"] if v else -1)
             self._align(tr, v["side"] if v else -1)
             if v is None:

@@ -1,7 +1,6 @@
 """The desktop entry (application menu) and autostart entry, written for the running sublay."""
 
 import os
-import shlex
 import shutil
 import sys
 from pathlib import Path

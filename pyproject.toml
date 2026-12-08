@@ -43,6 +43,32 @@ line-length = 120
 # Brackets collapse back onto one line whenever they fit, trailing comma or not.
 skip-magic-trailing-comma = true
 
+[tool.ruff.lint]
+select = ["E", "W", "F", "B", "I", "UP", "SIM", "C4", "PIE", "PERF"]
+ignore = [
+    # The formatter wraps what it can; long strings and comments stay as they are.
+    "E501",
+    # Lambdas named for brevity, and l for a line.
+    "E731",
+    "E741",
+    "B905",
+    # Ifs over the expressions these would make, which read better here.
+    "SIM103",
+    "SIM105",
+    "SIM108",
+    "PERF401",
+    # Files kept open on purpose: logs and locks held for the process's life.
+    "SIM115",
+    # Word lists written as one string to split.
+    "SIM905",
+    # Copies of lists other threads change while they're iterated.
+    "PERF101",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# malloc's arena limit has to be set before the imports that start threads.
+"sublay/cli.py" = ["E402"]
+
 [tool.ruff.lint.isort]
 # Matches skip-magic-trailing-comma above.
 split-on-trailing-comma = false

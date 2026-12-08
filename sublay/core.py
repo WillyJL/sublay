@@ -466,7 +466,7 @@ def _shift(pieces, by, after=0.0):
 
 def _collapse(s, n):
     """Cut runs of a repeated unit (トントントン…) down to n copies."""
-    return re.sub(r"(.{1,8}?)\1{%d,}" % n, lambda m: m.group(1) * n, s) if n else s
+    return re.sub(r"(.{1,8}?)\1{%d,}" % n, lambda m: m.group(1) * n, s) if n else s  # noqa: UP031
 
 
 def bad_translation(src, out):
@@ -1284,10 +1284,10 @@ class ListTranslator:
             if any(notes):
                 system += f"\n\n{context_intro}\n" + "\n".join(f"{i}. {n}" for i, n in enumerate(notes, 1) if n)
                 dlog("list context:\n" + system[len(self.system) :].strip())
-            got = self._numbered(chunk, history, system, lambda n: done(len(out) + n))
+            got = self._numbered(chunk, history, system, lambda n: done(len(out) + n))  # noqa: B023
             if got is None:
                 dlog(f"numbered list didn't come back whole; {len(chunk)} items one by one")
-                got = self._one_by_one(chunk, history, lambda n: done(len(out) + n), self.system)
+                got = self._one_by_one(chunk, history, lambda n: done(len(out) + n), self.system)  # noqa: B023
             got = [self._unnote(s, t) for s, t in zip(chunk, got)]
             history = list(zip(chunk, got))
             out += got

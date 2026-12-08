@@ -187,7 +187,7 @@ class _Handler(BaseHTTPRequestHandler):
                     msg = job.out.get(timeout=0.5)
                 except queue.Empty:
                     if self._gone():
-                        raise ConnectionResetError
+                        raise ConnectionResetError from None
                     continue
                 self.wfile.write(json.dumps(msg).encode() + b"\n")
                 self.wfile.flush()
@@ -301,7 +301,7 @@ def _source(cfg, src):
         with open(src, "rb") as f:
             return f.read(), os.path.basename(src), None
     except OSError as e:
-        raise SystemExit(f"can't read {src}: {e.strerror}")
+        raise SystemExit(f"can't read {src}: {e.strerror}") from None
 
 
 def run_image(cfg, src, output, inpaint=None):
@@ -309,7 +309,7 @@ def run_image(cfg, src, output, inpaint=None):
     try:
         image.check(data)
     except image.Image.UnidentifiedImageError:
-        raise SystemExit(f"{src}: not an image format sublay can read")
+        raise SystemExit(f"{src}: not an image format sublay can read") from None
     port = cfg["live"]["port"]
     if not live(port):
         lock = core.single_instance(give_up=lambda: live(port), image=True)
@@ -368,7 +368,7 @@ def _standalone(cfg, data, title, region, output, lock):
         try:
             res = translate(data)
         except (OSError, RuntimeError) as e:
-            raise SystemExit(f"image translation failed: {e}")
+            raise SystemExit(f"image translation failed: {e}") from None
         _write(output, res.png)
         return
 

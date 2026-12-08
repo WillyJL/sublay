@@ -245,7 +245,7 @@ def _download(url, part, what, cancel):
             if r.status == 206 and int(r.headers["Content-Range"].rpartition("/")[2]) == have:
                 return
         part.unlink()
-        raise OSError("the file changed since the download began; starting over")
+        raise OSError("the file changed since the download began; starting over") from None
     with resp:
         if resp.status == 206:
             total = int(resp.headers["Content-Range"].rpartition("/")[2])

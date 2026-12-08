@@ -749,7 +749,7 @@ def burn(cfg, media, ass, out, info, chapters=None, report=core.progress):
                     how = f"{target // 1000} kb/s"
             except EncodeError as e:
                 if attempt is None:
-                    raise SystemExit(f"quality search failed: {e}")
+                    raise SystemExit(f"quality search failed: {e}") from None
                 log(f"{where} failed ({e}), trying software")
                 continue
             log(f"burning in with {where} at {how}")

@@ -95,7 +95,7 @@ def capture(cfg):
         try:
             subprocess.run(cmd, capture_output=True, timeout=20)
         except (OSError, subprocess.SubprocessError) as e:
-            raise RuntimeError(f"{cmd[0]} failed: {e}")
+            raise RuntimeError(f"{cmd[0]} failed: {e}") from None
         img = QtGui.QImage(out)
         if img.isNull():
             raise RuntimeError(f"{cmd[0]} didn't produce a screenshot")
@@ -1095,7 +1095,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
         opts = self.svc.options()
         missing = opts["missing"][key] if opts else []
         self._fill_choices(
-            menu, key, [(k, k) for k in opts[models]] if opts else [], {k: "will be downloaded" for k in missing}
+            menu, key, [(k, k) for k in opts[models]] if opts else [], dict.fromkeys(missing, "will be downloaded")
         )
 
     def _fill_aligns(self):

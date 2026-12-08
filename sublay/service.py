@@ -561,7 +561,7 @@ class Service(QtCore.QObject):
         seen = None
         while True:
             with self.cv:
-                self.cv.wait_for(lambda: result or (not self.quitting and self._home_state() != seen))
+                self.cv.wait_for(lambda: result or (not self.quitting and self._home_state() != seen))  # noqa: B023
                 if result:
                     return
                 seen = self._home_state()
