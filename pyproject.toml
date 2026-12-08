@@ -5,6 +5,7 @@ description = "Live and offline subtitles and translation of audio, video and im
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "argcomplete>=3.8.0",
     "numpy>=2.5",
     "onnxruntime>=1.32",
     "opencv-python-headless>=5.1",

@@ -20,6 +20,20 @@ uv tool install git+https://github.com/WillyJL/sublay   # or pipx install git+ht
 sublay --fetch               # optional: download what's selected now; `all` or model keys for others
 sublay --install-desktop     # optional: add it to the application menu (--uninstall-desktop removes it)
 sublay --autostart yes       # optional: start live mode with the desktop session
+sublay --install-completions # optional: Tab completion in bash and fish (--uninstall-completions removes it)
+```
+
+Completion offers options, their choices, the profiles, and the models of the profile given
+with `-p`, read from the config as you type. `--install-completions` writes the scripts where
+bash and fish find them for the user without any setup, and warns when bash-completion, which
+bash needs to load them, isn't installed. zsh has no such folder, so save the output of
+`sublay --completion zsh` as a file named `_sublay` in one of the folders in `$fpath`.
+Packages install them system-wide instead, with no setup for any shell:
+
+```sh
+sublay --completion bash > /usr/share/bash-completion/completions/sublay
+sublay --completion zsh  > /usr/share/zsh/site-functions/_sublay
+sublay --completion fish > /usr/share/fish/vendor_completions.d/sublay.fish
 ```
 
 From a checkout, `uv run sublay` runs it without installing anything outside `.venv/`, and

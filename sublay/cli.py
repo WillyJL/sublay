@@ -1,5 +1,7 @@
 import argparse
 
+import argcomplete
+
 from . import malloc
 
 # Before the imports below, which start threads (numpy's OpenBLAS among them).
@@ -8,7 +10,7 @@ malloc.limit_arenas()
 import os
 import sys
 
-from . import config, core
+from . import completion, config
 
 PATH_OPTIONS = ("--video", "--image", "--live-file", "-o", "--output", "--video-output", "--image-output",
                 "--install-desktop", "--uninstall-desktop")
@@ -45,8 +47,17 @@ def glue_dash_paths(argv, options):
 def main():
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("-p", "--profile")
-    argv = glue_dash_paths(sys.argv[1:], {"-p", "--profile"})
-    cfg = config.load(pre.parse_known_args(argv)[0].profile)
+    completing = completion.completing()
+    # While completing, the choices are those of the profile already typed out.
+    argv = glue_dash_paths(completion.words() if completing else sys.argv[1:], {"-p", "--profile"})
+    if completing and argv[-1:] in (["-p"], ["--profile"]):
+        argv = argv[:-1]
+    try:
+        cfg = config.load(pre.parse_known_args(argv)[0].profile)
+    except SystemExit:
+        if not completing:
+            raise
+        cfg = config.load()
     ap = argparse.ArgumentParser(description="Live or offline subtitles and translation, fully local. "
                                              "[Bracketed] choices are what applies without the option, "
                                              "from config.toml and the profile.")
@@ -57,12 +68,15 @@ def main():
     vc = cfg["video"]
 
     shared = ap.add_argument_group("shared options")
-    shared.add_argument("-p", "--profile", help="merge profiles/PROFILE.toml over config.toml")
+    shared.add_argument("-p", "--profile", help="merge profiles/PROFILE.toml over config.toml") \
+        .completer = lambda **_: config.profiles()
     shared.add_argument("--stt", **choices([k for k in cfg["stt"]["models"] if k != cfg["vad"]["model"]],
                                            cfg["stt"]["model"]), help="speech-to-text model")
-    shared.add_argument("--stt-context", metavar="TEXT", help="describe the audio to the STT (overrides stt.context)")
+    shared.add_argument("--stt-context", metavar="TEXT", help="describe the audio to the STT (overrides stt.context)") \
+        .completer = argcomplete.SuppressCompleter()
     shared.add_argument("--stt-vocabulary", metavar="TERMS",
-                        help="comma-separated terms to bias the STT towards (overrides stt.vocabulary)")
+                        help="comma-separated terms to bias the STT towards (overrides stt.vocabulary)") \
+        .completer = argcomplete.SuppressCompleter()
     shared.add_argument("--translator", **choices(list(cfg["translate"]["models"]), cfg["translate"]["model"]),
                         help="translation model")
     shared.add_argument("--no-translate", action="store_true")
@@ -79,16 +93,29 @@ def main():
     mode.add_argument("--image", metavar="SRC",
                       help="translate the text in an image: a file, - for stdin, clip for the clipboard, or "
                            "region to select part of the screen; "
-                           "shown in a window unless -o is given")
+                           "shown in a window unless -o is given") \
+        .completer = lambda prefix, **kw: [s for s in ("clip", "region", "-") if s.startswith(prefix)] \
+        + list(argcomplete.FilesCompleter()(prefix, **kw))
     mode.add_argument("--fetch", nargs="*", metavar="KEY",
                       help="download what is selected now (VAD, STT, llama-server and translator, OCR, LaMa), "
-                           "the given model keys, or all models")
+                           "the given model keys, or all models") \
+        .completer = lambda **_: ["all", *dict.fromkeys(
+            [*cfg["stt"]["models"], *cfg["translate"]["models"], *cfg["image"]["models"]])]
     mode.add_argument("--install-desktop", nargs="?", const="", metavar="PATH",
                       help="add sublay to the application menu: write a desktop entry starting this sublay to "
                            "PATH (a file or directory), by default ~/.local/share/applications")
     mode.add_argument("--uninstall-desktop", nargs="?", const="", metavar="PATH",
                       help="remove the desktop entry --install-desktop wrote")
     mode.add_argument("--autostart", choices=["yes", "no"], help="start live mode with the desktop session")
+    mode.add_argument("--completion", choices=completion.SHELLS,
+                      help="print the shell's completion script, for packages to install (bash: "
+                           "/usr/share/bash-completion/completions/sublay, zsh: _sublay in a folder in "
+                           "fpath, fish: /usr/share/fish/vendor_completions.d/sublay.fish)")
+    mode.add_argument("--install-completions", action="store_true",
+                      help="write bash and fish completion scripts for this user, where they're found "
+                           "without setup")
+    mode.add_argument("--uninstall-completions", action="store_true",
+                      help="remove the scripts --install-completions wrote")
 
     live = ap.add_argument_group("--live options")
     live.add_argument("--live-file", metavar="MEDIA", help="play a media file through the overlay instead of system audio")
@@ -116,12 +143,16 @@ def main():
                             "--video-subs no)")
     video.add_argument("--video-chapters-context", type=int, metavar="N",
                        help="show the model the first N lines said in each chapter (with --video-subs no, "
-                            f"from subtitles next to or in MEDIA), 0 = off; [{vc['chapters_context']}]")
+                            f"from subtitles next to or in MEDIA), 0 = off; [{vc['chapters_context']}]") \
+        .completer = argcomplete.SuppressCompleter()
 
     img = ap.add_argument_group("--image options")
     img.add_argument("--image-inpaint", **choices(["auto", "fill", "lama"], cfg["image"]["inpaint"]),
                      help="how text is erased: auto (LaMa on busy backgrounds), fill (never LaMa) or "
                           "lama (LaMa everywhere)")
+    # Completing exits here; what follows (and its imports) is only for running.
+    argcomplete.autocomplete(ap)
+    from . import core
     args = ap.parse_args(glue_dash_paths(sys.argv[1:], {o for a in ap._actions for o in a.option_strings}))
     # ffmpeg would take a relative path starting with - for an option too.
     for k in ("video", "live_file", "output"):
@@ -136,9 +167,29 @@ def main():
     if args.image is None and used("image_"):
         ap.error("--image-* options need --image")
     desktop_mode = args.install_desktop is not None or args.uninstall_desktop is not None or args.autostart
-    if (args.video is not None or args.fetch is not None or args.image is not None or desktop_mode) \
-            and used("live_"):
+    completion_mode = args.completion or args.install_completions or args.uninstall_completions
+    if (args.video is not None or args.fetch is not None or args.image is not None or desktop_mode
+            or completion_mode) and used("live_"):
         ap.error("--live-* options need --live (or no mode)")
+    if args.completion:
+        print(completion.script(args.completion), end="")
+        return
+    if args.install_completions:
+        for path in completion.install():
+            core.log(f"wrote {path}")
+        if not completion.bash_completion_installed():
+            core.log("bash: bash-completion isn't installed, and it's what loads the script; install it "
+                     "from your distribution's packages")
+        core.log("zsh: there is no standard folder for a user's completions, save the output of "
+                 "`sublay --completion zsh` as a file named _sublay in one of the folders from `echo $fpath`")
+        return
+    if args.uninstall_completions:
+        removed = completion.uninstall()
+        for path in removed:
+            core.log(f"removed {path}")
+        if not removed:
+            core.log("no completion scripts to remove")
+        return
     if desktop_mode:
         from . import desktop
         if args.install_desktop is not None:
