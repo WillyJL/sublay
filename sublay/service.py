@@ -74,6 +74,15 @@ class Job:
         self.out.put({"done": True, "error": error})
 
 
+def _missing_models(cfg):
+    """{"stt": [keys], "translator": [keys]} of the models to choose from whose files aren't
+    downloaded. Translators served by a llama-server elsewhere are never downloaded."""
+    def missing(models):
+        return [k for k, m in models.items() if not fetch.path(m).exists()]
+    remote = cfg["translate"]["server"].get("url")
+    return {"stt": missing(cfg["stt"]["models"]), "translator": [] if remote else missing(cfg["translate"]["models"])}
+
+
 class Service(QtCore.QObject):
     changed = QtCore.pyqtSignal()
     _call = QtCore.pyqtSignal(object)
@@ -171,7 +180,8 @@ class Service(QtCore.QObject):
 
     def options(self):
         """What the tray's options are for what the user chose, or None with nothing chosen.
-        "default" has the profile's own values, "set" the options overridden."""
+        "default" has the profile's own values, "set" the options overridden, "missing" the
+        models among the choices that would be downloaded if chosen."""
         with self.cv:
             cfg = self._home_config()
             home = Home(self.home.profile, dict(self.home.overrides))
@@ -180,7 +190,8 @@ class Service(QtCore.QObject):
         return {**_option_values(cfg), "file": bool(cfg["audio"].get("file")),
                 "set": [k for k in OPTIONS + MODELS if k in home.overrides],
                 "stt_models": [k for k in cfg["stt"]["models"] if k != cfg["vad"]["model"]],
-                "translators": list(cfg["translate"]["models"]), "default": self._own(home) or _option_values(cfg)}
+                "translators": list(cfg["translate"]["models"]), "default": self._own(home) or _option_values(cfg),
+                "missing": _missing_models(cfg)}
 
     def _own(self, home):
         """The profile's own values of the options: with the startup overrides, not the tray's. {} if

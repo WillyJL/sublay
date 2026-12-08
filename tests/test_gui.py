@@ -124,3 +124,26 @@ def test_models_window(qapp, monkeypatch):
     assert not vad.exists() and stt.exists() and "downloaded again when next needed" in asked[0]
     assert [name for name, _ in sections()] == ["Speech-to-text: 1 file, 2.0 MB", "Other files: 1 file, 5 kB"]
     w.close()
+
+
+def test_model_menu_notes_missing_models(qapp, monkeypatch):
+    from types import SimpleNamespace
+
+    from sublay import service
+    cfg = gui.config.load()
+    fetch.MODELS.mkdir(parents=True)
+    fetch.path(cfg["stt"]["models"]["qwen3asr"]).write_bytes(b"")
+    missing = service._missing_models(cfg)
+    assert "qwen3asr" not in missing["stt"] and "whisper" in missing["stt"]
+    assert cfg["translate"]["model"] in missing["translator"]
+    cfg["translate"]["server"]["url"] = "http://gpu:8080"
+    assert service._missing_models(cfg)["translator"] == []
+
+    opts = {"stt": "whisper", "set": [], "default": {"stt": "whisper"}, "stt_models": ["qwen3asr", "whisper"],
+            "missing": {"stt": ["whisper"]}}
+    tray = SimpleNamespace(svc=SimpleNamespace(options=lambda: opts))
+    tray._fill_choices = lambda *a: gui.Tray._fill_choices(tray, *a)
+    menu = QtWidgets.QMenu()
+    gui.Tray._fill_models(tray, menu, "stt", "stt_models")
+    assert [a.text() for a in menu.actions() if not a.isSeparator()] == [
+        "Profile's default (whisper, will be downloaded)", "qwen3asr", "whisper (will be downloaded)"]

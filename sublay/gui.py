@@ -1028,9 +1028,11 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.translator_menu.setEnabled(opts["translate"])
         self.reset_options_action.setEnabled(bool(opts["set"]))
 
-    def _fill_choices(self, menu, key, choices):
+    def _fill_choices(self, menu, key, choices, notes=None):
         """choices: [(value, label) or None for a separator], after the profile's default; the
-        current value is checked, and listed even when it isn't among them."""
+        current value is checked, and listed even when it isn't among them. notes: {value: text}
+        shown after their labels."""
+        notes = notes or {}
         menu.clear()
         opts = self.svc.options()
         if opts is None:
@@ -1040,13 +1042,16 @@ class Tray(QtWidgets.QSystemTrayIcon):
         current = opts[key] if key in opts["set"] else None
         if current is not None and current not in labels:
             choices = [*choices, None, (current, str(current))]
-        choices = [(None, f"Profile's default ({labels.get(default, default)})"), None, *choices]
+        note = f", {notes[default]}" if default in notes else ""
+        choices = [(None, f"Profile's default ({labels.get(default, default)}{note})"), None, *choices]
         group = QtGui.QActionGroup(menu)
         for c in choices:
             if c is None:
                 menu.addSeparator()
                 continue
             value, label = c
+            if value in notes:
+                label += f" ({notes[value]})"
             a = menu.addAction(label, lambda value=value: self.svc.set_option(key, value))
             a.setCheckable(True)
             a.setChecked(value == current)
@@ -1059,7 +1064,9 @@ class Tray(QtWidgets.QSystemTrayIcon):
 
     def _fill_models(self, menu, key, models):
         opts = self.svc.options()
-        self._fill_choices(menu, key, [(k, k) for k in opts[models]] if opts else [])
+        missing = opts["missing"][key] if opts else []
+        self._fill_choices(menu, key, [(k, k) for k in opts[models]] if opts else [],
+                           {k: "will be downloaded" for k in missing})
 
     def _fill_aligns(self):
         self._fill_choices(self.align_menu, "align", [("left", "Left"), ("center", "Centered")])
