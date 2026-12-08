@@ -171,6 +171,7 @@ class Service(QtCore.QObject):
                     "paused": self.home.paused, "active": self.cfg["_profile"] if self.cfg else None,
                     "foreign": self._foreign(),
                     "busy": self.job is not None or self.grace_until is not None,
+                    "settling": self._settling(),
                     "translate": not self._unavailable(), "unavailable": self._unavailable(),
                     "error": self.error, "live": self.live is not None, "download": fetch.current,
                     "listening": self.live is not None and not self.live_paused,
@@ -227,6 +228,10 @@ class Service(QtCore.QObject):
                     pass
             self.home_cache = (ident, cfg)
         return self.home_cache[1]
+
+    def _settling(self):
+        """Whether the worker is still getting to what the user chose, with no job in the way. Under cv."""
+        return self.job is None and self.grace_until is None and not self._at_home()
 
     def _foreign(self):
         """Whether the loaded models are a job's rather than those of what the user chose. Under cv."""

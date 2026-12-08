@@ -535,9 +535,9 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.options_menu.setEnabled(st["home"] is not None)
         if a := self.profile_actions.get(st["home"]):
             a.setChecked(True)
-        # Models still loaded with nothing chosen and no job: about to unload, not a job's models.
-        unloading = st["state"] == "on" and st["home"] is None and not st["busy"]
-        if st["state"] == "loading" or unloading:
+        # Settling covers the moments before the worker starts loading or unloading, when the
+        # models still loaded aren't the chosen ones but aren't a job's either.
+        if st["state"] == "loading" or st["settling"]:
             self.pulse_look = ("job" if st["job"] is not None else "off" if st["home"] is None
                                else "paused" if st["paused"] else "on")
             if self.pulse_look not in self.pulse_frames:
