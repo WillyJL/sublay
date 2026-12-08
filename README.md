@@ -60,9 +60,11 @@ being heard, the VAD's state and the translation context are forgotten).
 *Options* change things until sublay quits, and stay when switching profiles: *Audio source*,
 *Overlay screen*, *Overlay alignment*, *Split channels* (like `--split`), *Translate* and
 *Translate in-progress lines*. They win over the config and the command line. *Settings* are
-saved: *Edit config…* opens `~/.config/sublay/config.toml` (created if missing), the next three
-open the profiles, models and log folders, and *Show in application menu* (`--install-desktop`)
-and *Start on login* (`--autostart`) turn those entries on and off.
+saved: *Edit config…* opens `~/.config/sublay/config.toml` (created if missing), *Manage
+models…* lists the downloaded models with their size and the profiles that use them, to delete
+them (they download again when next needed) or open their folder, the next two open the
+profiles and log folders, and *Show in application menu* (`--install-desktop`) and *Start on
+login* (`--autostart`) turn those entries on and off.
 
 `--video` hands its job to a running live mode instead of loading the models a second time. Live
 mode queues it, loads the profile and models it asks for, and the command prints the job's log

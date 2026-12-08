@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 from PyQt6 import QtCore, QtGui, QtSvg, QtWidgets
 
-from . import config, desktop, image
+from . import config, desktop, fetch, image
 from .core import log
 
 Qt = QtCore.Qt
@@ -653,6 +653,128 @@ class Windows(QtCore.QObject):
         return len(self.windows)
 
 
+class _SizeItem(QtWidgets.QTreeWidgetItem):
+    """Sorts by the size in bytes kept in each column's UserRole, where there is one."""
+
+    def __lt__(self, other):
+        col = self.treeWidget().sortColumn() if self.treeWidget() else 0
+        a, b = self.data(col, Qt.ItemDataRole.UserRole), other.data(col, Qt.ItemDataRole.UserRole)
+        if isinstance(a, int) and isinstance(b, int):
+            return a < b
+        return self.text(col).lower() < other.text(col).lower()
+
+
+class ModelsWindow(QtWidgets.QWidget):
+    """The files in the models folder: their keys in the config, size, and the profiles that use
+    them; selected ones can be deleted (downloaded again when next needed)."""
+
+    COLUMNS = ("Model", "Size", "Used by", "File")
+
+    def __init__(self):
+        super().__init__(None, Qt.WindowType.Window)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle("sublay: models")
+        self.resize(860, 420)
+        self.tree = QtWidgets.QTreeWidget()
+        self.tree.setRootIsDecorated(False)
+        self.tree.setHeaderLabels(self.COLUMNS)
+        self.tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.tree.setSortingEnabled(True)
+        self.tree.itemSelectionChanged.connect(self._selected)
+        self.total = QtWidgets.QLabel()
+        self.delete = QtWidgets.QPushButton("Delete…")
+        self.delete.clicked.connect(self._delete)
+        folder = QtWidgets.QPushButton("Open models folder")
+        folder.clicked.connect(self._open_folder)
+        refresh = QtWidgets.QPushButton("Refresh")
+        refresh.clicked.connect(self.refresh)
+        close = QtWidgets.QPushButton("Close")
+        close.clicked.connect(self.close)
+        buttons = QtWidgets.QHBoxLayout()
+        for w in (self.delete, folder, refresh):
+            buttons.addWidget(w)
+        buttons.addStretch()
+        buttons.addWidget(self.total)
+        buttons.addStretch()
+        buttons.addWidget(close)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.addWidget(self.tree)
+        layout.addLayout(buttons)
+        QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Delete, self, self._delete)
+        QtGui.QShortcut(QtGui.QKeySequence("Esc"), self, self.close)
+        self.refresh()
+
+    def refresh(self):
+        self.tree.clear()
+        keys, users = fetch.model_keys(), fetch.model_users()
+        total = 0
+        for path, size in fetch.installed():
+            total += size
+            part = path.name.endswith(".part")
+            whole = path.with_name(path.name.removesuffix(".part")) if part else path
+            names = ", ".join(keys.get(whole, [])) or "(not in the config)"
+            used = list(dict.fromkeys(profile_name(p) for p, _ in users.get(whole, [])))
+            item = _SizeItem([f"{names} (unfinished download)" if part else names, fetch.size_text(size),
+                              ", ".join(used), str(path.relative_to(fetch.MODELS))])
+            item.setData(1, Qt.ItemDataRole.UserRole, size)
+            item.setData(2, Qt.ItemDataRole.UserRole, used)
+            item.setData(0, Qt.ItemDataRole.UserRole + 1, str(path))
+            item.setToolTip(3, str(path))
+            item.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.tree.addTopLevelItem(item)
+        self.tree.sortItems(1, Qt.SortOrder.DescendingOrder)
+        for col in range(len(self.COLUMNS)):
+            self.tree.resizeColumnToContents(col)
+        n = self.tree.topLevelItemCount()
+        self.total.setText(f"{n} file{'' if n == 1 else 's'}, {fetch.size_text(total)}" if n else "No models downloaded")
+        self._selected()
+
+    def _paths(self):
+        return [item.data(0, Qt.ItemDataRole.UserRole + 1) for item in self.tree.selectedItems()]
+
+    def _selected(self):
+        self.delete.setEnabled(bool(self.tree.selectedItems()))
+
+    def _delete(self):
+        items = self.tree.selectedItems()
+        if not items:
+            return
+        if fetch.current and any(i.data(0, Qt.ItemDataRole.UserRole + 1).endswith(".part") for i in items):
+            QtWidgets.QMessageBox.warning(self, "sublay", "A download is underway; delete unfinished downloads "
+                                                          "once it's done.")
+            return
+        size = sum(i.data(1, Qt.ItemDataRole.UserRole) for i in items)
+        used = list(dict.fromkeys(u for i in items for u in i.data(2, Qt.ItemDataRole.UserRole)))
+        what = items[0].text(0) if len(items) == 1 else f"{len(items)} files"
+        text = f"Delete {what} ({fetch.size_text(size)})?"
+        if used:
+            text += f"\n\nUsed by {', '.join(used)}: downloaded again when next needed."
+        answer = QtWidgets.QMessageBox.question(self, "sublay", text)
+        if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+            return
+        failed = []
+        for path in self._paths():
+            try:
+                os.unlink(path)
+                log(f"deleted {path}")
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                failed.append(f"{path}: {e.strerror}")
+        if failed:
+            QtWidgets.QMessageBox.warning(self, "sublay", "Couldn't delete:\n" + "\n".join(failed))
+        self.refresh()
+
+    def _open_folder(self):
+        try:
+            fetch.MODELS.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            QtWidgets.QMessageBox.warning(self, "sublay", f"Couldn't create {fetch.MODELS}: {e.strerror}")
+            return
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(fetch.MODELS))):
+            QtWidgets.QMessageBox.warning(self, "sublay", f"Couldn't open {fetch.MODELS}")
+
+
 _TOGGLES = {"split": "Split channels", "translate": "Translate", "partial": "Translate in-progress lines"}
 _LOOKS = {"on": "#ffe9a8", "paused": "#b3a476", "job": "#9cc3ec", "off": "#9a9a9a"}
 
@@ -695,6 +817,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.pulse_look = "off"
         self.pulse_i = 0
         self.pulse = QtCore.QTimer(self, interval=120, timeout=self._pulse)
+        self.models_window = None
         m = QtWidgets.QMenu()
         self.clip = m.addAction("Translate clipboard image", self._clipboard)
         self.region = m.addAction("Translate region…", lambda: QtCore.QTimer.singleShot(300, self._region))
@@ -721,8 +844,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self._build_options(self.options_menu)
         settings = m.addMenu("Settings (persistent)")
         settings.addAction("Edit config…", self._edit_config)
+        settings.addAction("Manage models…", self._manage_models)
         settings.addAction("Open profiles folder", lambda: self._open(config.USER / "profiles"))
-        settings.addAction("Open models folder", lambda: self._open(config.DATA / "models"))
         settings.addAction("Open log folder", lambda: self._open(config.STATE))
         settings.addSeparator()
         self.desktop_action = settings.addAction("Show in application menu")
@@ -892,6 +1015,16 @@ class Tray(QtWidgets.QSystemTrayIcon):
                 return
         if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path))):
             self._warn(f"Couldn't open {path}")
+
+    def _manage_models(self):
+        if self.models_window is None:
+            self.models_window = ModelsWindow()
+            self.models_window.destroyed.connect(lambda *_: setattr(self, "models_window", None))
+        else:
+            self.models_window.refresh()
+        self.models_window.show()
+        self.models_window.raise_()
+        self.models_window.activateWindow()
 
     def _warn(self, text):
         log(text)

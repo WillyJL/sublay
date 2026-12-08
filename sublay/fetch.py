@@ -13,8 +13,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import core
+from . import config, core
 from .config import DATA
+
+MODELS = DATA / "models"
 
 # llama.cpp v1.1.1; its binaries are published under the matching nightly build.
 LLAMA_BUILD = "b12977"
@@ -35,14 +37,19 @@ class Cancelled(Exception):
     pass
 
 
+def path(m):
+    """Where model config m (a [*.models.*] table) is kept."""
+    return MODELS / os.path.expanduser(m["file"])
+
+
 def model(m, what, cancel=None):
     """The path of model config m (a [*.models.*] table), downloaded first if it isn't there."""
-    path = DATA / "models" / os.path.expanduser(m["file"])
-    if path.exists():
-        return path
+    path_ = path(m)
+    if path_.exists():
+        return path_
     if not m.get("url"):
-        raise SystemExit(f"{what}: {path} is missing and has no url to download it from")
-    return _get(m["url"], path, what, cancel)
+        raise SystemExit(f"{what}: {path_} is missing and has no url to download it from")
+    return _get(m["url"], path_, what, cancel)
 
 
 def llama_server(cfg, cancel=None):
@@ -76,24 +83,71 @@ def llama_server(cfg, cancel=None):
     return path
 
 
+def models(cfg):
+    """{key: model config} of every model cfg knows."""
+    return {**cfg["stt"]["models"], **cfg["translate"]["models"], **cfg["image"]["models"]}
+
+
+def used(cfg):
+    """Keys of the models cfg uses: VAD, STT, translator, OCR, and LaMa unless it's never used."""
+    keys = [cfg["vad"]["model"], cfg["stt"]["model"], cfg["translate"]["model"],
+            cfg["image"]["ocr_det"], cfg["image"]["ocr_rec"]]
+    if cfg["image"]["inpaint"] != "fill":
+        keys.append("lama")
+    return keys
+
+
+def installed():
+    """[(path, size in bytes)] of the files in the models folder, unfinished downloads included."""
+    if not MODELS.is_dir():
+        return []
+    return sorted((p, p.stat().st_size) for p in MODELS.rglob("*") if p.is_file())
+
+
+def model_users():
+    """{path: [(profile, key)]}: which profiles use each model file, as which key; profile ""
+    is config.toml alone. Profiles that don't load are left out."""
+    out = {}
+    for profile in ["", *config.profiles()]:
+        try:
+            cfg = config.load(profile or None)
+            known = models(cfg)
+            for key in dict.fromkeys(used(cfg)):
+                if key in known:
+                    out.setdefault(path(known[key]), []).append((profile, key))
+        except (SystemExit, KeyError, TypeError):
+            continue
+    return out
+
+
+def model_keys():
+    """{path: [key]} of every model file config.toml and the profiles know."""
+    out = {}
+    for profile in ["", *config.profiles()]:
+        try:
+            for key, m in models(config.load(profile or None)).items():
+                keys = out.setdefault(path(m), [])
+                if key not in keys:
+                    keys.append(key)
+        except (SystemExit, KeyError, TypeError):
+            continue
+    return out
+
+
 def fetch(cfg, keys):
-    """--fetch. keys: model keys, ["all"] for every model, or [] for what cfg uses: VAD, STT,
-    llama-server and translator, OCR and LaMa."""
-    models = {**cfg["stt"]["models"], **cfg["translate"]["models"], **cfg["image"]["models"]}
+    """--fetch. keys: model keys, ["all"] for every model, or [] for what cfg uses (see used())
+    and llama-server."""
+    known = models(cfg)
     if not keys:
-        keys = [cfg["vad"]["model"], cfg["stt"]["model"], cfg["translate"]["model"],
-                cfg["image"]["ocr_det"], cfg["image"]["ocr_rec"]]
-        if cfg["image"]["inpaint"] != "fill":
-            keys.append("lama")
+        keys = used(cfg)
         llama_server(cfg)
     elif keys == ["all"]:
-        keys = list(models)
+        keys = list(known)
     for key in keys:
-        if key not in models:
-            sys.exit(f"unknown model key {key!r}; known: {', '.join(models)}")
+        if key not in known:
+            sys.exit(f"unknown model key {key!r}; known: {', '.join(known)}")
     for key in keys:
-        path = model(models[key], key)
-        core.log(f"{key}: {path}")
+        core.log(f"{key}: {model(known[key], key)}")
 
 
 def _get(url, dest, what, cancel=None, sha256=None):
@@ -166,17 +220,17 @@ def _download(url, part, what, cancel):
         else:
             have, total = 0, int(resp.headers.get("Content-Length") or 0)
         if have:
-            core.log(f"{what}: resuming at {_size(have)}")
+            core.log(f"{what}: resuming at {size_text(have)}")
         logged = int(have / total * 10) if total else 0
         with open(part, "ab" if have else "wb") as f:
             while chunk := resp.read(1 << 20):
                 if cancel and cancel():
-                    core.log(f"{what}: download stopped at {_size(have)}")
+                    core.log(f"{what}: download stopped at {size_text(have)}")
                     raise Cancelled
                 f.write(chunk)
                 have += len(chunk)
                 frac = have / total if total else None
-                text = f"{what} {_size(have)}" + (f" / {_size(total)}" if total else "")
+                text = f"{what} {size_text(have)}" + (f" / {size_text(total)}" if total else "")
                 _status(f"downloading {text}" + (f" ({frac:.0%})" if frac is not None else ""))
                 if frac is not None:
                     core.progress(frac, f"downloading {text}")
@@ -184,7 +238,7 @@ def _download(url, part, what, cancel):
                         logged = int(frac * 10)
                         core.log(f"downloading {text} ({frac:.0%})")
     if total and have != total:
-        raise OSError(f"got {_size(have)} of {_size(total)}")
+        raise OSError(f"got {size_text(have)} of {size_text(total)}")
 
 
 _told = 0.0
@@ -201,5 +255,8 @@ def _status(text):
         f()
 
 
-def _size(n):
+def size_text(n):
+    """n bytes for people: 1.23 GB, 456 MB, 12.3 MB, 45 kB."""
+    if n < 1e6:
+        return f"{n / 1e3:.0f} kB"
     return f"{n / 1e9:.2f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB" if n >= 1e8 else f"{n / 1e6:.1f} MB"
