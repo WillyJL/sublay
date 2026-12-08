@@ -106,18 +106,26 @@ def installed():
     return sorted((p, p.stat().st_size) for p in MODELS.rglob("*") if p.is_file())
 
 
+def _configs():
+    """(profile, config) for config.toml alone (profile "") and each profile that loads."""
+    for profile in ["", *config.profiles()]:
+        try:
+            yield profile, config.load(profile or None)
+        except SystemExit:
+            continue
+
+
 def model_users():
     """{path: [(profile, key)]}: which profiles use each model file, as which key; profile ""
     is config.toml alone. Profiles that don't load are left out."""
     out = {}
-    for profile in ["", *config.profiles()]:
+    for profile, cfg in _configs():
         try:
-            cfg = config.load(profile or None)
             known = models(cfg)
             for key in dict.fromkeys(used(cfg)):
                 if key in known:
                     out.setdefault(path(known[key]), []).append((profile, key))
-        except (SystemExit, KeyError, TypeError):
+        except (KeyError, TypeError):
             continue
     return out
 
@@ -125,13 +133,33 @@ def model_users():
 def model_keys():
     """{path: [key]} of every model file config.toml and the profiles know."""
     out = {}
-    for profile in ["", *config.profiles()]:
+    for _, cfg in _configs():
         try:
-            for key, m in models(config.load(profile or None)).items():
+            for key, m in models(cfg).items():
                 keys = out.setdefault(path(m), [])
                 if key not in keys:
                     keys.append(key)
-        except (SystemExit, KeyError, TypeError):
+        except (KeyError, TypeError):
+            continue
+    return out
+
+
+# What model files are for, in the order the models window lists them.
+KINDS = {"stt": "Speech-to-text", "vad": "Voice detection", "translate": "Translation",
+         "image": "Text in images"}
+
+
+def model_kinds():
+    """{path: kind}, a key of KINDS, of every model file config.toml and the profiles know: the
+    table it's in, and "vad" for [stt.models] files that are some profile's vad.model."""
+    out = {}
+    for _, cfg in _configs():
+        try:
+            for kind in ("stt", "translate", "image"):
+                for m in cfg[kind]["models"].values():
+                    out.setdefault(path(m), kind)
+            out[path(cfg["stt"]["models"][cfg["vad"]["model"]])] = "vad"
+        except (KeyError, TypeError):
             continue
     return out
 

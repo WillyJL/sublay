@@ -654,30 +654,79 @@ class Windows(QtCore.QObject):
 
 
 class _SizeItem(QtWidgets.QTreeWidgetItem):
-    """Sorts by the size in bytes kept in each column's UserRole, where there is one."""
+    """Sorts by the size in bytes kept in each column's UserRole, where there is one. Sections
+    (with their place in ORDER) keep that order whichever way the column sorts."""
+
+    ORDER = Qt.ItemDataRole.UserRole + 2
 
     def __lt__(self, other):
-        col = self.treeWidget().sortColumn() if self.treeWidget() else 0
+        tree = self.treeWidget()
+        a, b = self.data(0, self.ORDER), other.data(0, self.ORDER)
+        if a is not None and b is not None:
+            ascending = tree is None or tree.header().sortIndicatorOrder() == Qt.SortOrder.AscendingOrder
+            return a < b if ascending else a > b
+        col = tree.sortColumn() if tree else 0
         a, b = self.data(col, Qt.ItemDataRole.UserRole), other.data(col, Qt.ItemDataRole.UserRole)
         if isinstance(a, int) and isinstance(b, int):
             return a < b
         return self.text(col).lower() < other.text(col).lower()
 
 
-class ModelsWindow(QtWidgets.QWidget):
-    """The files in the models folder: their keys in the config, size, and the profiles that use
-    them; selected ones can be deleted (downloaded again when next needed)."""
+class _Roomy(QtWidgets.QStyledItemDelegate):
+    """Rows a little taller than their text."""
 
-    COLUMNS = ("Model", "Size", "Used by", "File")
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        return QtCore.QSize(size.width(), size.height() + 8)
+
+
+class _ArrowsBySize(QtWidgets.QProxyStyle):
+    """Header sort arrows as file managers draw them, down when the largest come first, where Qt
+    draws them the other way round; right-aligned labels kept clear of them."""
+
+    def drawControl(self, element, option, painter, widget=None):
+        if (element == QtWidgets.QStyle.ControlElement.CE_HeaderLabel
+                and option.sortIndicator != QtWidgets.QStyleOptionHeader.SortIndicator.None_
+                and option.textAlignment & Qt.AlignmentFlag.AlignRight):
+            option = QtWidgets.QStyleOptionHeader(option)
+            mark = self.pixelMetric(QtWidgets.QStyle.PixelMetric.PM_HeaderMarkSize, option, widget)
+            option.rect = option.rect.adjusted(0, 0, -mark - 4, 0)
+        super().drawControl(element, option, painter, widget)
+
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if element == QtWidgets.QStyle.PrimitiveElement.PE_IndicatorHeaderArrow:
+            S = QtWidgets.QStyleOptionHeader.SortIndicator
+            option = QtWidgets.QStyleOptionHeader(option)
+            option.sortIndicator = {S.SortUp: S.SortDown, S.SortDown: S.SortUp}.get(option.sortIndicator,
+                                                                                     option.sortIndicator)
+        super().drawPrimitive(element, option, painter, widget)
+
+
+class ModelsWindow(QtWidgets.QWidget):
+    """The files in the models folder, grouped by what they're for: their keys in the config,
+    size, and the profiles that use them (the path in a tooltip); selected ones can be deleted
+    (downloaded again when next needed)."""
+
+    COLUMNS = ("Model", "Size", "Used by")
+    PATH = Qt.ItemDataRole.UserRole + 1
+    # Pixels each column gets past its contents.
+    SLACK = 28
 
     def __init__(self):
         super().__init__(None, Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("sublay: models")
-        self.resize(860, 420)
+        self.resize(720, 540)
         self.tree = QtWidgets.QTreeWidget()
         self.tree.setRootIsDecorated(False)
+        self.tree.setItemsExpandable(False)
+        self.tree.setIndentation(14)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setItemDelegate(_Roomy(self.tree))
         self.tree.setHeaderLabels(self.COLUMNS)
+        self.tree.headerItem().setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.arrows = _ArrowsBySize(QtWidgets.QStyleFactory.create(app().style().name()))
+        self.tree.header().setStyle(self.arrows)
         self.tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setSortingEnabled(True)
         self.tree.itemSelectionChanged.connect(self._selected)
@@ -695,7 +744,7 @@ class ModelsWindow(QtWidgets.QWidget):
             buttons.addWidget(w)
         buttons.addStretch()
         buttons.addWidget(self.total)
-        buttons.addStretch()
+        buttons.addSpacing(12)
         buttons.addWidget(close)
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(self.tree)
@@ -706,40 +755,66 @@ class ModelsWindow(QtWidgets.QWidget):
 
     def refresh(self):
         self.tree.clear()
-        keys, users = fetch.model_keys(), fetch.model_users()
-        total = 0
+        keys, users, kinds = fetch.model_keys(), fetch.model_users(), fetch.model_kinds()
+        everyone = {"", *config.profiles()}
+        sections = {}
+        order = [*fetch.KINDS, None]
         for path, size in fetch.installed():
-            total += size
             part = path.name.endswith(".part")
             whole = path.with_name(path.name.removesuffix(".part")) if part else path
-            names = ", ".join(keys.get(whole, [])) or "(not in the config)"
-            used = list(dict.fromkeys(profile_name(p) for p, _ in users.get(whole, [])))
-            item = _SizeItem([f"{names} (unfinished download)" if part else names, fetch.size_text(size),
-                              ", ".join(used), str(path.relative_to(fetch.MODELS))])
+            names = ", ".join(keys.get(whole, [])) or path.name
+            profiles = list(dict.fromkeys(p for p, _ in users.get(whole, [])))
+            used = [profile_name(p) for p in profiles]
+            shown = "All profiles" if set(profiles) == everyone else ", ".join(used)
+            item = _SizeItem([f"{names} (unfinished download)" if part else names, fetch.size_text(size), shown])
             item.setData(1, Qt.ItemDataRole.UserRole, size)
             item.setData(2, Qt.ItemDataRole.UserRole, used)
-            item.setData(0, Qt.ItemDataRole.UserRole + 1, str(path))
-            item.setToolTip(3, str(path))
+            item.setData(0, self.PATH, str(path))
+            tip = str(path) + (f"\nUsed by {', '.join(used)}" if used else "\nUsed by no profile")
+            for col in range(len(self.COLUMNS)):
+                item.setToolTip(col, tip)
             item.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.tree.addTopLevelItem(item)
+            kind = kinds.get(whole)
+            if kind not in sections:
+                sections[kind] = section = _SizeItem()
+                section.setData(0, _SizeItem.ORDER, order.index(kind))
+                section.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                font = section.font(0)
+                font.setBold(True)
+                section.setFont(0, font)
+                section.setData(1, Qt.ItemDataRole.UserRole, 0)
+                self.tree.addTopLevelItem(section)
+            section = sections[kind]
+            section.addChild(item)
+            section.setData(1, Qt.ItemDataRole.UserRole, section.data(1, Qt.ItemDataRole.UserRole) + size)
+        total = 0
+        for kind, section in sections.items():
+            n, size = section.childCount(), section.data(1, Qt.ItemDataRole.UserRole)
+            total += size
+            section.setText(0, f"{fetch.KINDS.get(kind, 'Other files')}: {n} file{'' if n == 1 else 's'}, "
+                               f"{fetch.size_text(size)}")
+            section.setFirstColumnSpanned(True)
+        self.tree.expandAll()
         self.tree.sortItems(1, Qt.SortOrder.DescendingOrder)
-        for col in range(len(self.COLUMNS)):
+        self.tree.setCurrentItem(None)
+        for col in range(len(self.COLUMNS) - 1):
             self.tree.resizeColumnToContents(col)
-        n = self.tree.topLevelItemCount()
+            self.tree.setColumnWidth(col, self.tree.columnWidth(col) + self.SLACK)
+        n = sum(s.childCount() for s in sections.values())
         self.total.setText(f"{n} file{'' if n == 1 else 's'}, {fetch.size_text(total)}" if n else "No models downloaded")
         self._selected()
 
-    def _paths(self):
-        return [item.data(0, Qt.ItemDataRole.UserRole + 1) for item in self.tree.selectedItems()]
+    def _items(self):
+        return [i for i in self.tree.selectedItems() if i.data(0, self.PATH)]
 
     def _selected(self):
-        self.delete.setEnabled(bool(self.tree.selectedItems()))
+        self.delete.setEnabled(bool(self._items()))
 
     def _delete(self):
-        items = self.tree.selectedItems()
+        items = self._items()
         if not items:
             return
-        if fetch.current and any(i.data(0, Qt.ItemDataRole.UserRole + 1).endswith(".part") for i in items):
+        if fetch.current and any(i.data(0, self.PATH).endswith(".part") for i in items):
             QtWidgets.QMessageBox.warning(self, "sublay", "A download is underway; delete unfinished downloads "
                                                           "once it's done.")
             return
@@ -753,7 +828,7 @@ class ModelsWindow(QtWidgets.QWidget):
         if answer != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         failed = []
-        for path in self._paths():
+        for path in [i.data(0, self.PATH) for i in items]:
             try:
                 os.unlink(path)
                 log(f"deleted {path}")

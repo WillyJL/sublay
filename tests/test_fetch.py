@@ -51,3 +51,12 @@ def test_model_without_url(user_dir):
     import pytest
     with pytest.raises(SystemExit, match="no url"):
         fetch.model({"file": "gone.gguf"}, "gone")
+
+
+def test_model_kinds():
+    cfg = config.load()
+    kinds = fetch.model_kinds()
+    assert kinds[fetch.path(cfg["stt"]["models"][cfg["vad"]["model"]])] == "vad"
+    assert kinds[fetch.path(cfg["stt"]["models"][cfg["stt"]["model"]])] == "stt"
+    assert kinds[fetch.path(cfg["translate"]["models"][cfg["translate"]["model"]])] == "translate"
+    assert kinds[fetch.path(cfg["image"]["models"]["lama"])] == "image"

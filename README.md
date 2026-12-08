@@ -80,7 +80,7 @@ being heard, the VAD's state and the translation context are forgotten).
 *Overlay screen*, *Overlay alignment*, *Split channels* (like `--split`), *Translate* and
 *Translate in-progress lines*. They win over the config and the command line. *Settings* are
 saved: *Edit config…* opens `~/.config/sublay/config.toml` (created if missing), *Manage
-models…* lists the downloaded models with their size and the profiles that use them, to delete
+models…* lists the downloaded models by what they're for, with their size and the profiles that use them, to delete
 them (they download again when next needed) or open their folder, the next two open the
 profiles and log folders, and *Show in application menu* (`--install-desktop`) and *Start on
 login* (`--autostart`) turn those entries on and off.

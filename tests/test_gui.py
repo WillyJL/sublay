@@ -89,20 +89,38 @@ def test_result_window_nothing_translated(qapp):
 
 
 def test_models_window(qapp, monkeypatch):
+    models = gui.config.load()["stt"]["models"]
+    vad, stt = fetch.path(models["silero"]), fetch.path(models["qwen3asr"])
     fetch.MODELS.mkdir(parents=True)
-    (fetch.MODELS / "mystery.bin").write_bytes(b"x" * 5000)
-    vad = fetch.path(gui.config.load()["stt"]["models"]["silero"])
     vad.write_bytes(b"x" * 3_000_000)
+    stt.write_bytes(b"x" * 2_000_000)
+    (fetch.MODELS / "mystery.bin").write_bytes(b"x" * 5000)
     w = gui.ModelsWindow()
-    rows = [[w.tree.topLevelItem(i).text(c) for c in range(4)] for i in range(w.tree.topLevelItemCount())]
-    assert rows[0][:2] == ["silero", "3.0 MB"] and "Default" in rows[0][2]
-    assert rows[1] == ["(not in the config)", "5 kB", "", "mystery.bin"]
-    assert not w.delete.isEnabled()
+
+    def sections():
+        tree = w.tree
+        return [(tree.topLevelItem(i).text(0),
+                 [[tree.topLevelItem(i).child(j).text(c) for c in range(3)]
+                  for j in range(tree.topLevelItem(i).childCount())])
+                for i in range(tree.topLevelItemCount())]
+
+    got = sections()
+    assert [name for name, _ in got] == ["Speech-to-text: 1 file, 2.0 MB", "Voice detection: 1 file, 3.0 MB",
+                                         "Other files: 1 file, 5 kB"]
+    assert got[1][1] == [["silero", "3.0 MB", "All profiles"]]
+    assert got[0][1][0][2] == "Default, jpn, zho"
+    assert got[2][1] == [["mystery.bin", "5 kB", ""]]
+    # Sections keep their order whichever way a column sorts.
+    w.tree.sortItems(0, Qt.SortOrder.DescendingOrder)
+    assert [name for name, _ in sections()] == [name for name, _ in got]
     w.tree.topLevelItem(0).setSelected(True)
+    assert not w.delete.isEnabled()
+    w.tree.topLevelItem(1).child(0).setSelected(True)
+    assert w.delete.isEnabled()
     asked = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "question",
                         lambda *a: asked.append(a[2]) or QtWidgets.QMessageBox.StandardButton.Yes)
     w._delete()
-    assert not vad.exists() and "downloaded again when next needed" in asked[0]
-    assert w.tree.topLevelItemCount() == 1
+    assert not vad.exists() and stt.exists() and "downloaded again when next needed" in asked[0]
+    assert [name for name, _ in sections()] == ["Speech-to-text: 1 file, 2.0 MB", "Other files: 1 file, 5 kB"]
     w.close()
