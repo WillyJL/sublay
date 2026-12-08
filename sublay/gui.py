@@ -574,7 +574,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.setToolTip(tip)
 
     def _build_options(self, menu):
-        """Options apply to the profile chosen and those chosen after it, until quitting."""
+        """Options apply to the profile chosen and those chosen after it, until quitting; the
+        models only to the profile chosen."""
         self.source_menu = menu.addMenu("Audio source")
         self.source_menu.aboutToShow.connect(self._fill_sources)
         self.screen_menu = menu.addMenu("Overlay screen")
@@ -587,6 +588,12 @@ class Tray(QtWidgets.QSystemTrayIcon):
             a = self.toggles[key] = menu.addAction(label)
             a.setCheckable(True)
             a.triggered.connect(lambda on, key=key: self.svc.set_option(key, on))
+        menu.addSeparator()
+        self.stt_menu = menu.addMenu("Speech-to-text model")
+        self.stt_menu.aboutToShow.connect(lambda: self._fill_models(self.stt_menu, "stt", "stt_models"))
+        self.translator_menu = menu.addMenu("Translation model")
+        self.translator_menu.aboutToShow.connect(
+            lambda: self._fill_models(self.translator_menu, "translator", "translators"))
         menu.addSeparator()
         self.reset_options_action = menu.addAction("Reset to profile's defaults", self.svc.reset_options)
         menu.aboutToShow.connect(self._refresh_options)
@@ -601,6 +608,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
             own = opts["default"].get(key)
             a.setText(_TOGGLES[key] + (f" (profile: {'on' if own else 'off'})" if key in opts["set"] else ""))
         self.toggles["partial"].setEnabled(opts["translate"])
+        self.translator_menu.setEnabled(opts["translate"])
         self.reset_options_action.setEnabled(bool(opts["set"]))
 
     def _fill_choices(self, menu, key, choices):
@@ -631,6 +639,10 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self._fill_choices(self.source_menu, "source", [
             ("@DEFAULT_MONITOR@", "Default output"), ("@DEFAULT_SOURCE@", "Default input"), None,
             *audio_sources()])
+
+    def _fill_models(self, menu, key, models):
+        opts = self.svc.options()
+        self._fill_choices(menu, key, [(k, k) for k in opts[models]] if opts else [])
 
     def _fill_aligns(self):
         self._fill_choices(self.align_menu, "align", [("left", "Left"), ("center", "Centered")])

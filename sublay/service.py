@@ -23,6 +23,8 @@ OPTIONS = ("split", "source", "screen", "align", "translate", "partial")
 OVERLAY = ("screen", "align")
 # Toggled in the tray; choosing the profile's own value drops the override.
 TOGGLES = ("split", "translate", "partial")
+# The tray's model choices: about the profile, so dropped when switching profiles.
+MODELS = ("stt", "translator")
 
 
 class Home:
@@ -138,7 +140,7 @@ class Service(QtCore.QObject):
         self.changed.emit()
 
     def set_option(self, key, value):
-        """One of OPTIONS, for what the user chose and what they choose after it; None, or a
+        """One of OPTIONS or MODELS, for what the user chose and what they choose after it; None, or a
         toggle set to the profile's own value, goes back to each profile's own value."""
         with self.cv:
             home = Home(self.home.profile, dict(self.home.overrides))
@@ -161,7 +163,7 @@ class Service(QtCore.QObject):
         with self.cv:
             if self.home.profile is None:
                 return
-            for k in OPTIONS:
+            for k in OPTIONS + MODELS:
                 self.home.overrides.pop(k, None)
             self.cv.notify_all()
         log("options reset to the profile's")
@@ -176,14 +178,16 @@ class Service(QtCore.QObject):
         if cfg is None:
             return None
         return {**_option_values(cfg), "file": bool(cfg["audio"].get("file")),
-                "set": [k for k in OPTIONS if k in home.overrides], "default": self._own(home) or _option_values(cfg)}
+                "set": [k for k in OPTIONS + MODELS if k in home.overrides],
+                "stt_models": [k for k in cfg["stt"]["models"] if k != cfg["vad"]["model"]],
+                "translators": list(cfg["translate"]["models"]), "default": self._own(home) or _option_values(cfg)}
 
     def _own(self, home):
-        """The profile's own values of OPTIONS: with the startup overrides, not the tray's. {} if
+        """The profile's own values of the options: with the startup overrides, not the tray's. {} if
         it doesn't load."""
         try:
             return _option_values(self._home_cfg(Home(home.profile, {k: v for k, v in home.overrides.items()
-                                                                        if k not in OPTIONS})))
+                                                                        if k not in OPTIONS + MODELS})))
         except SystemExit:
             return {}
 
@@ -578,7 +582,8 @@ class Service(QtCore.QObject):
 def _option_values(cfg):
     return {"split": bool(cfg["audio"].get("split_channels")), "source": cfg["audio"]["source"],
             "screen": cfg["overlay"]["screen"], "align": cfg["overlay"]["align"],
-            "translate": bool(cfg["translate"]["enabled"]), "partial": bool(cfg["translate"]["partial"])}
+            "translate": bool(cfg["translate"]["enabled"]), "partial": bool(cfg["translate"]["partial"]),
+            "stt": cfg["stt"]["model"], "translator": cfg["translate"]["model"]}
 
 
 def _job_error(e):
