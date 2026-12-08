@@ -21,8 +21,8 @@ from .overlay import Bridge, Overlay, QtSink
 # switching profiles. OVERLAY ones only need the overlay rebuilt, not listening restarted.
 OPTIONS = ("split", "source", "screen", "align", "translate", "partial")
 OVERLAY = ("screen", "align")
-# Options the tray can also set back to the profile's own value, by dropping the override.
-DEFAULTABLE = ("source", "screen", "align")
+# Toggled in the tray; choosing the profile's own value drops the override.
+TOGGLES = ("split", "translate", "partial")
 
 
 class Home:
@@ -138,8 +138,14 @@ class Service(QtCore.QObject):
         self.changed.emit()
 
     def set_option(self, key, value):
-        """One of OPTIONS, for what the user chose and what they choose after it; None goes back
-        to each profile's own value."""
+        """One of OPTIONS, for what the user chose and what they choose after it; None, or a
+        toggle set to the profile's own value, goes back to each profile's own value."""
+        with self.cv:
+            home = Home(self.home.profile, dict(self.home.overrides))
+        if home.profile is None:
+            return
+        if key in TOGGLES and value == self._own(home).get(key):
+            value = None
         with self.cv:
             if self.home.profile is None:
                 return
@@ -151,24 +157,35 @@ class Service(QtCore.QObject):
         log(f"option {key}: {'profile default' if value is None else value}")
         self.changed.emit()
 
+    def reset_options(self):
+        with self.cv:
+            if self.home.profile is None:
+                return
+            for k in OPTIONS:
+                self.home.overrides.pop(k, None)
+            self.cv.notify_all()
+        log("options reset to the profile's")
+        self.changed.emit()
+
     def options(self):
         """What the tray's options are for what the user chose, or None with nothing chosen.
-        "default" has the profile's own values of DEFAULTABLE, "set" the ones overridden."""
+        "default" has the profile's own values, "set" the options overridden."""
         with self.cv:
             cfg = self._home_config()
-            profile, overridden = self.home.profile, [k for k in DEFAULTABLE if k in self.home.overrides]
+            home = Home(self.home.profile, dict(self.home.overrides))
         if cfg is None:
             return None
+        return {**_option_values(cfg), "file": bool(cfg["audio"].get("file")),
+                "set": [k for k in OPTIONS if k in home.overrides], "default": self._own(home) or _option_values(cfg)}
+
+    def _own(self, home):
+        """The profile's own values of OPTIONS: with the startup overrides, not the tray's. {} if
+        it doesn't load."""
         try:
-            own = config.load(profile or None)
+            return _option_values(self._home_cfg(Home(home.profile, {k: v for k, v in home.overrides.items()
+                                                                        if k not in OPTIONS})))
         except SystemExit:
-            own = cfg
-        return {"split": bool(cfg["audio"].get("split_channels")), "source": cfg["audio"]["source"],
-                "file": bool(cfg["audio"].get("file")), "screen": cfg["overlay"]["screen"],
-                "align": cfg["overlay"]["align"], "translate": bool(cfg["translate"]["enabled"]),
-                "partial": bool(cfg["translate"]["partial"]), "set": overridden,
-                "default": {"source": own["audio"]["source"], "screen": own["overlay"]["screen"],
-                            "align": own["overlay"]["align"]}}
+            return {}
 
     def reset(self):
         with self.cv:
@@ -556,6 +573,12 @@ class Service(QtCore.QObject):
             self.overlay.hide()
             self.overlay.deleteLater()
             self.overlay = None
+
+
+def _option_values(cfg):
+    return {"split": bool(cfg["audio"].get("split_channels")), "source": cfg["audio"]["source"],
+            "screen": cfg["overlay"]["screen"], "align": cfg["overlay"]["align"],
+            "translate": bool(cfg["translate"]["enabled"]), "partial": bool(cfg["translate"]["partial"])}
 
 
 def _job_error(e):

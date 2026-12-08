@@ -434,6 +434,7 @@ class Windows(QtCore.QObject):
         return len(self.windows)
 
 
+_TOGGLES = {"split": "Split channels", "translate": "Translate", "partial": "Translate in-progress lines"}
 _LOOKS = {"on": "#ffe9a8", "paused": "#b3a476", "job": "#9cc3ec", "off": "#9a9a9a"}
 
 
@@ -581,13 +582,13 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.align_menu = menu.addMenu("Overlay alignment")
         self.align_menu.aboutToShow.connect(self._fill_aligns)
         menu.addSeparator()
-        self.split_action = menu.addAction("Split channels")
-        self.translate_action = menu.addAction("Translate")
-        self.partial_action = menu.addAction("Translate in-progress lines")
-        for a, key in ((self.split_action, "split"), (self.translate_action, "translate"),
-                       (self.partial_action, "partial")):
+        self.toggles = {}
+        for key, label in _TOGGLES.items():
+            a = self.toggles[key] = menu.addAction(label)
             a.setCheckable(True)
             a.triggered.connect(lambda on, key=key: self.svc.set_option(key, on))
+        menu.addSeparator()
+        self.reset_options_action = menu.addAction("Reset to profile's defaults", self.svc.reset_options)
         menu.aboutToShow.connect(self._refresh_options)
 
     def _refresh_options(self):
@@ -595,10 +596,12 @@ class Tray(QtWidgets.QSystemTrayIcon):
         if opts is None:
             return
         self.source_menu.setEnabled(not opts["file"])
-        self.split_action.setChecked(opts["split"])
-        self.translate_action.setChecked(opts["translate"])
-        self.partial_action.setChecked(opts["partial"])
-        self.partial_action.setEnabled(opts["translate"])
+        for key, a in self.toggles.items():
+            a.setChecked(opts[key])
+            own = opts["default"].get(key)
+            a.setText(_TOGGLES[key] + (f" (profile: {'on' if own else 'off'})" if key in opts["set"] else ""))
+        self.toggles["partial"].setEnabled(opts["translate"])
+        self.reset_options_action.setEnabled(bool(opts["set"]))
 
     def _fill_choices(self, menu, key, choices):
         """choices: [(value, label) or None for a separator], after the profile's default; the
