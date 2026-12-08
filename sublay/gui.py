@@ -214,10 +214,141 @@ def pick_region(cfg, done):
     pick_region.selectors = selectors
 
 
+class TextLayer:
+    """The text over a result image, for selecting it: lines as image.Result gives them (quads
+    and texts, see image.Block.lines), in reading order. Positions are (line, character
+    boundary); the characters' widths along their quads are in proportion to a plain font's."""
+
+    def __init__(self, blocks):
+        """blocks: a list of each block's lines."""
+        metrics = QtGui.QFontMetricsF(QtGui.QFont())
+        self.lines = []
+        for i, lines in enumerate(blocks):
+            for line in lines:
+                q = [QtCore.QPointF(x, y) for x, y in line["quad"]]
+                advances = [max(metrics.horizontalAdvance(c), 1.0) for c in line["text"]]
+                # Trailing spaces join the next line; they take no room on this one.
+                shown = len(line["text"].rstrip())
+                total = sum(advances[:shown]) or 1.0
+                edges = list(itertools.accumulate(advances[:shown], initial=0.0))
+                edges = [e / total for e in edges] + [1.0] * (len(advances) - shown)
+                self.lines.append({"block": i, "text": line["text"], "quad": q, "edges": edges,
+                                   "poly": QtGui.QPolygonF(q)})
+
+    @staticmethod
+    def _local(line, pt):
+        """pt in line's quad as (along, across), each 0-1 inside it."""
+        q0, q1, _, q3 = line["quad"]
+        ax, ay = q1.x() - q0.x(), q1.y() - q0.y()
+        bx, by = q3.x() - q0.x(), q3.y() - q0.y()
+        dx, dy = pt.x() - q0.x(), pt.y() - q0.y()
+        det = ax * by - ay * bx
+        if not det:
+            return 0.0, 0.0
+        return (dx * by - dy * bx) / det, (ax * dy - ay * dx) / det
+
+    def line_at(self, pt):
+        """Index of the line under pt (image pixels), or None."""
+        for i, line in enumerate(self.lines):
+            if line["poly"].containsPoint(pt, Qt.FillRule.OddEvenFill):
+                return i
+        return None
+
+    def _nearest(self, pt):
+        """(line, how far along it) for the line under pt, else the nearest one (by how far
+        outside its quad pt is, in line heights); None without lines."""
+        best, best_d = None, None
+        for i, line in enumerate(self.lines):
+            u, v = self._local(line, pt)
+            d = max(-u, u - 1, 0) * self._aspect(line) + max(-v, v - 1, 0)
+            if best_d is None or d < best_d:
+                best, best_d = (i, u), d
+        return best
+
+    def position(self, pt):
+        """The position nearest pt, or None without lines."""
+        if (near := self._nearest(pt)) is None:
+            return None
+        i, u = near
+        edges = self.lines[i]["edges"]
+        return i, min(range(len(edges)), key=lambda k: abs(edges[k] - u))
+
+    def word(self, pt):
+        """Positions around the word (or run of spaces or punctuation) nearest pt, as
+        QTextBoundaryFinder finds words; None without lines."""
+        if (near := self._nearest(pt)) is None:
+            return None
+        i, u = near
+        line = self.lines[i]
+        text, edges = line["text"], line["edges"]
+        if not text:
+            return (i, 0), (i, 0)
+        # The character under pt, or the line's last that takes room.
+        shown = max(1, len(text.rstrip()))
+        c = min(max(sum(1 for e in edges[1:shown] if e <= u), 0), shown - 1)
+        bf = QtCore.QTextBoundaryFinder(QtCore.QTextBoundaryFinder.BoundaryType.Word, text)
+        bf.setPosition(c)
+        start = c if bf.isAtBoundary() else max(bf.toPreviousBoundary(), 0)
+        bf.setPosition(c + 1)
+        end = c + 1 if bf.isAtBoundary() else bf.toNextBoundary()
+        return (i, start), (i, len(text) if end < 0 else end)
+
+    @staticmethod
+    def _aspect(line):
+        q0, q1, _, q3 = line["quad"]
+        h = math.hypot(q3.x() - q0.x(), q3.y() - q0.y())
+        return math.hypot(q1.x() - q0.x(), q1.y() - q0.y()) / h if h else 1.0
+
+    def _spans(self, a, b):
+        """(line index, first char, end char) for each line between positions a and b."""
+        a, b = sorted((a, b))
+        for i in range(a[0], b[0] + 1):
+            start = a[1] if i == a[0] else 0
+            end = b[1] if i == b[0] else len(self.lines[i]["text"])
+            if end > start:
+                yield i, start, end
+
+    def text(self, a, b):
+        """The text between positions a and b: lines of a block joined as its text is, blocks on
+        lines of their own."""
+        out, block = "", None
+        for i, start, end in self._spans(a, b):
+            line = self.lines[i]
+            if block is not None and line["block"] != block:
+                out = out.rstrip() + "\n"
+            out += line["text"][start:end]
+            block = line["block"]
+        return out.strip()
+
+    def everything(self):
+        """Positions spanning all the text, or None without any."""
+        if not self.lines:
+            return None
+        return (0, 0), (len(self.lines) - 1, len(self.lines[-1]["text"]))
+
+    def highlight(self, a, b):
+        """Polygons (image pixels) covering the text between positions a and b."""
+        out = []
+        for i, start, end in self._spans(a, b):
+            line = self.lines[i]
+            u0, u1 = line["edges"][start], line["edges"][end]
+            if u1 <= u0:
+                continue
+            q0, q1, q2, q3 = line["quad"]
+            top0, top1 = q0 + (q1 - q0) * u0, q0 + (q1 - q0) * u1
+            bottom0, bottom1 = q3 + (q2 - q3) * u0, q3 + (q2 - q3) * u1
+            out.append(QtGui.QPolygonF([top0, top1, bottom1, bottom0]))
+        return out
+
+
 class ResultWindow(QtWidgets.QWidget):
     """One image: the original, dimmed and pulsing with progress in a corner, until its
-    translation arrives, then the translation. Click or Space toggles between them, hovering
-    text shows source and translation, Q or Esc closes."""
+    translation arrives, then the translation. Space toggles between them; text is selected as
+    in a text view: dragging, double-clicking a word and dragging on by whole words, Ctrl+A for
+    all, and Ctrl+C copies. Hovering text shows source and translation, Q or Esc closes."""
+
+    # Pixels the mouse moves with the button down before a click becomes a drag.
+    DRAG_PX = 4
 
     def __init__(self, original, title, region=None, progress=None, progress_secs=0.5):
         super().__init__(None, Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
@@ -227,6 +358,13 @@ class ResultWindow(QtWidgets.QWidget):
         self.translated = None
         self.blocks = []
         self.show_original = False
+        self.layer = TextLayer([])
+        # Positions in self.layer: where the selection began, and where it reaches (or None);
+        # pressed is where the left button went down, while it's down; words, after a double
+        # click, the positions around the word it was on, which dragging extends by words.
+        self.anchor = self.focus = None
+        self.pressed = None
+        self.words = None
         # Shown as the extension shows its messages, until the window closes.
         self.message = ""
         self.name = title
@@ -262,14 +400,16 @@ class ResultWindow(QtWidgets.QWidget):
     def set_result(self, res):
         self._pulse.stop()
         self._progress.stop()
-        if not any(b["translation"] for b in res.blocks):
-            # Nothing drawn in: the "translation" is the original, so there's nothing to toggle.
-            self.message = "no text found"
-            self.update()
-            return
-        self.translated = QtGui.QImage.fromData(res.png)
         self.blocks = [([QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in q]) for q in b["quads"]], b)
                        for b in res.blocks]
+        if not any(b["translation"] for b in res.blocks):
+            # Nothing drawn in: the "translation" is the original, so there's nothing to toggle;
+            # text left as it is can still be selected.
+            self.message = "nothing to translate" if res.blocks else "no text found"
+            self._relayer()
+            return
+        self.translated = QtGui.QImage.fromData(res.png)
+        self._relayer()
         first = next((b["translation"] for b in res.blocks if b["translation"]), "")
         if first:
             self.setWindowTitle(f"sublay: {first[:60]}{'…' if len(first) > 60 else ''}")
@@ -283,6 +423,32 @@ class ResultWindow(QtWidgets.QWidget):
 
     def _current(self):
         return self.original if self.show_original or self.translated is None else self.translated
+
+    def _relayer(self):
+        """Selectable text for the image shown: the translation's lines where it was drawn in,
+        the source's elsewhere."""
+        translated = self._current() is self.translated
+        self.layer = TextLayer([b["drawn"] if translated and b["translation"] else b["lines"]
+                                for _, b in self.blocks])
+        self.anchor = self.focus = None
+        self.update()
+
+    def _image_point(self, pos):
+        t = self._target()
+        img = self._current()
+        return QtCore.QPointF((pos.x() - t.x()) * img.width() / t.width(), (pos.y() - t.y()) * img.height() / t.height())
+
+    def _selected(self):
+        return self.layer.text(self.anchor, self.focus) if self.anchor and self.focus else ""
+
+    def _copy_selection(self):
+        if text := self._selected():
+            app().clipboard().setText(text)
+
+    def _select_all(self):
+        if span := self.layer.everything():
+            self.anchor, self.focus = span
+            self.update()
 
     def _target(self):
         """Where the image is drawn: fit into the window, centered, aspect kept."""
@@ -301,6 +467,19 @@ class ResultWindow(QtWidgets.QWidget):
             p.setOpacity(0.525 + 0.175 * math.cos(2 * math.pi * t))
         p.drawImage(self._target(), self._current())
         p.setOpacity(1)
+        if self.anchor and self.focus:
+            t = self._target()
+            img = self._current()
+            p.save()
+            p.translate(t.topLeft())
+            p.scale(t.width() / img.width(), t.height() / img.height())
+            p.setPen(Qt.PenStyle.NoPen)
+            colour = self.palette().color(QtGui.QPalette.ColorRole.Highlight)
+            colour.setAlpha(110)
+            p.setBrush(colour)
+            for poly in self.layer.highlight(self.anchor, self.focus):
+                p.drawPolygon(poly)
+            p.restore()
         progress = self._progress.isActive() and self.progress_text
         if text := self.message or progress or ("original image" if self.show_original else ""):
             self._paint_note(p, f"sublay: {text}")
@@ -326,16 +505,30 @@ class ResultWindow(QtWidgets.QWidget):
         p.drawText(box.adjusted(10, 6, -10, -6), flags, text)
 
     def _block_at(self, pos):
-        t = self._target()
-        img = self._current()
-        pt = QtCore.QPointF((pos.x() - t.x()) * img.width() / t.width(), (pos.y() - t.y()) * img.height() / t.height())
+        pt = self._image_point(pos)
         for polys, b in self.blocks:
             if any(poly.containsPoint(pt, Qt.FillRule.OddEvenFill) for poly in polys):
                 return b
         return None
 
     def mouseMoveEvent(self, e):
-        b = self._block_at(e.position())
+        pos = e.position()
+        if self.pressed is not None:
+            if self.words:
+                if word := self.layer.word(self._image_point(pos)):
+                    self.anchor, self.focus = min(self.words[0], word[0]), max(self.words[1], word[1])
+            else:
+                if self.focus is None and (pos - self.pressed).manhattanLength() < self.DRAG_PX:
+                    return
+                if self.anchor is None:
+                    self.anchor = self.layer.position(self._image_point(self.pressed))
+                self.focus = self.layer.position(self._image_point(pos))
+            QtWidgets.QToolTip.hideText()
+            self.update()
+            return
+        over = self.layer.line_at(self._image_point(pos)) is not None
+        self.setCursor(Qt.CursorShape.IBeamCursor if over else Qt.CursorShape.ArrowCursor)
+        b = self._block_at(pos)
         if b and b["translation"]:
             QtWidgets.QToolTip.showText(e.globalPosition().toPoint(), f"{b['source']}\n\n{b['translation']}", self)
         else:
@@ -343,19 +536,45 @@ class ResultWindow(QtWidgets.QWidget):
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
-            self._toggle()
+            self.pressed = e.position()
+            self.anchor = self.focus = self.words = None
+            self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        self.pressed = e.position()
+        self.words = self.layer.word(self._image_point(self.pressed))
+        self.anchor, self.focus = self.words or (None, None)
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton or self.pressed is None:
+            return
+        self.pressed = None
+        if self.anchor == self.focus:
+            self.anchor = self.focus = None
+            self.update()
 
     def keyPressEvent(self, e):
-        if e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Q):
+        if e.matches(QtGui.QKeySequence.StandardKey.Copy):
+            self._copy_selection()
+        elif e.matches(QtGui.QKeySequence.StandardKey.SelectAll):
+            self._select_all()
+        elif e.key() == Qt.Key.Key_Escape and self.anchor:
+            self.anchor = self.focus = None
+            self.update()
+        elif e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Q):
             self.close()
         elif e.key() == Qt.Key.Key_Space:
             self._toggle()
 
     def contextMenuEvent(self, e):
         m = QtWidgets.QMenu(self)
+        m.addAction("Copy\tCtrl+C", self._copy_selection).setEnabled(bool(self._selected()))
+        m.addAction("Select all\tCtrl+A", self._select_all).setEnabled(bool(self.layer.lines))
+        m.addSeparator()
         m.addAction("Copy image", lambda: app().clipboard().setImage(self._current()))
-        texts = [b["translation"] for _, b in self.blocks if b["translation"]]
-        m.addAction("Copy text", lambda: app().clipboard().setText("\n".join(texts))).setEnabled(bool(texts))
         m.addAction("Save as…", self._save)
         a = m.addAction("Show original\tSpace", self._toggle)
         a.setCheckable(True)
@@ -368,7 +587,7 @@ class ResultWindow(QtWidgets.QWidget):
     def _toggle(self):
         if self.translated is not None:
             self.show_original = not self.show_original
-            self.update()
+            self._relayer()
 
     def _save(self):
         base = os.path.splitext(os.path.basename(self.name))[0] or "image"

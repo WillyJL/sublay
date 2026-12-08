@@ -158,9 +158,11 @@ Bind these to keys in your desktop if you want shortcuts; sublay has no global k
 
 While an image translates, the window (and the browser extension) shows how far it is:
 identifying boxes, translating boxes, then inpainting, and the percentage of the whole done,
-updated every `[image] progress_secs`. In the window, click or Space toggles the original, hovering a text
-shows it and its translation, the right-click menu copies the image or text or saves it, and
-Esc or Q closes. Region mode takes a screenshot with spectacle, grim or gnome-screenshot
+updated every `[image] progress_secs`. In the window, Space toggles the original, text can be
+selected where it's drawn (the translation, the source on the original, and text left as it is
+on both) by dragging, or double-clicking a word and dragging on by whole words, Ctrl+A selects
+all and Ctrl+C copies, hovering a text shows it and its translation, the right-click menu
+copies the selection or the image, toggles the original or saves it, and Esc or Q closes. Region mode takes a screenshot with spectacle, grim or gnome-screenshot
 (`[image] capture` for something else) and places the window right over the selected area.
 
 In live mode, the tray menu translates the clipboard image or a region too. Images translate
