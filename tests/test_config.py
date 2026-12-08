@@ -50,8 +50,18 @@ def test_bad_toml(user_dir):
 
 def test_apply_overrides():
     cfg = config.load()
-    config.apply(cfg, {"stt": "whisper", "no_translate": True, "split": False, "stt_vocabulary": "a, b,,",
-                       "translate": True, "screen": 0, "align": "center"})
+    config.apply(
+        cfg,
+        {
+            "stt": "whisper",
+            "no_translate": True,
+            "split": False,
+            "stt_vocabulary": "a, b,,",
+            "translate": True,
+            "screen": 0,
+            "align": "center",
+        },
+    )
     assert cfg["stt"]["model"] == "whisper"
     assert cfg["stt"]["vocabulary"] == ["a", "b"]
     assert cfg["audio"]["split_channels"] is False

@@ -37,7 +37,8 @@ sublay --completion fish > /usr/share/fish/vendor_completions.d/sublay.fish
 ```
 
 From a checkout, `uv run sublay` runs it without installing anything outside `.venv/`, and
-`uv run pytest` runs the tests (no models, GPU or display needed).
+`uv run pytest` runs the tests (no models, GPU or display needed), including that the code is
+formatted as `uv run ruff format` leaves it.
 
 `[translate.server] binary` runs a llama-server of your own instead (CUDA, ROCm, a newer build).
 `[translate.server] url` uses one that's already running elsewhere, such as on a GPU server on

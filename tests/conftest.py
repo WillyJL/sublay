@@ -11,6 +11,7 @@ from sublay import config, fetch
 @pytest.fixture(scope="session")
 def qapp():
     from sublay import gui
+
     return gui.app()
 
 

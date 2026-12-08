@@ -11,6 +11,7 @@ POST /video/run         a --video job as JSON -> JSON lines: {log} and {progress
 
 Errors are JSON {error} with a 4xx/5xx status. Only the CLI (no Origin) and the browser extension
 (moz-extension:// Origin, /status and /image/* only) are let in."""
+
 import base64
 import http.client
 import json
@@ -212,8 +213,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def _result(res):
-    return {"png": base64.b64encode(res.png).decode(), "w": res.w, "h": res.h, "blocks": res.blocks,
-            "font": res.font}
+    return {"png": base64.b64encode(res.png).decode(), "w": res.w, "h": res.h, "blocks": res.blocks, "font": res.font}
 
 
 def _failure(e):
@@ -281,12 +281,14 @@ def _source(cfg, src):
         return sys.stdin.buffer.read(), "stdin", None
     if src == "clip":
         from . import gui
+
         data = gui.read_clipboard()
         if data is None:
             raise SystemExit("no image on the clipboard")
         return data, "clipboard", None
     if src == "region":
         from . import gui
+
         app = gui.app()
         got = []
         gui.pick_region(cfg, lambda data, rect: (got.append((data, rect)), app.quit()))
@@ -371,6 +373,7 @@ def _standalone(cfg, data, title, region, output, lock):
         return
 
     from . import gui
+
     qapp = gui.app()
     windows = gui.Windows(cfg["image"]["progress_secs"])
     windows.translate(data, title, translate, region)
@@ -384,8 +387,7 @@ def _standalone(cfg, data, title, region, output, lock):
 
 def run_video(port, req):
     """Has the live instance on port run a --video job and relays its log; exits with its error."""
-    req = {**req, "media": os.path.abspath(req["media"]),
-           "output": req["output"] and os.path.abspath(req["output"])}
+    req = {**req, "media": os.path.abspath(req["media"]), "output": req["output"] and os.path.abspath(req["output"])}
     if not os.path.isfile(req["media"]):
         raise SystemExit(f"no such file: {req['media']}")
     conn = http.client.HTTPConnection("127.0.0.1", port)

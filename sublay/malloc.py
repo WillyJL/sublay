@@ -2,6 +2,7 @@
 core), and freed memory below an arena's top stays with it: after a run of video jobs, gigabytes
 of it sit idle in swap. Fewer arenas leave less behind, and trimming hands the rest back. No-ops
 without glibc."""
+
 import ctypes
 
 M_ARENA_MAX = -8

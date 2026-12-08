@@ -30,7 +30,19 @@ include = ["sublay", "README.md"]
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.format]
+# Brackets collapse back onto one line whenever they fit, trailing comma or not.
+skip-magic-trailing-comma = true
+
+[tool.ruff.lint.isort]
+# Matches skip-magic-trailing-comma above.
+split-on-trailing-comma = false

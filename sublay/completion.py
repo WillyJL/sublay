@@ -1,5 +1,6 @@
 """Shell completion through argcomplete: the shell scripts, which run sublay to complete a command
 line, and the per-user copies --install-completions writes."""
+
 import os
 from pathlib import Path
 

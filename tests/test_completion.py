@@ -1,5 +1,6 @@
 """Shell completion: completing command lines as the shell scripts have sublay do, and the
 scripts themselves."""
+
 import os
 import subprocess
 import sys
@@ -11,9 +12,15 @@ from sublay import completion
 
 def complete(line, tmp_path):
     out = tmp_path / "out"
-    env = {**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "config"), "_ARGCOMPLETE": "1",
-           "_ARGCOMPLETE_IFS": "\n", "COMP_LINE": line, "COMP_POINT": str(len(line)),
-           "_ARGCOMPLETE_STDOUT_FILENAME": str(out)}
+    env = {
+        **os.environ,
+        "XDG_CONFIG_HOME": str(tmp_path / "config"),
+        "_ARGCOMPLETE": "1",
+        "_ARGCOMPLETE_IFS": "\n",
+        "COMP_LINE": line,
+        "COMP_POINT": str(len(line)),
+        "_ARGCOMPLETE_STDOUT_FILENAME": str(out),
+    }
     subprocess.run([sys.executable, "-m", "sublay"], env=env, check=True, stderr=subprocess.DEVNULL)
     return out.read_text().split("\n")
 

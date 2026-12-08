@@ -1,6 +1,7 @@
 """Live mode as a long-running service: a tray and the local server that are always up, a
 profile that is loaded, switched and unloaded while it runs, and a queue of --video jobs from the
 command line that run on its models, switching profile as needed and back after."""
+
 import itertools
 import json
 import queue
@@ -43,13 +44,15 @@ class Home:
 
 class Job:
     """A --video run for a client; what it logs goes to the client through out."""
+
     ids = itertools.count(1)
 
     def __init__(self, req):
         self.id = next(self.ids)
         self.profile = req.get("profile") or ""
-        overrides = {k: req.get(k) for k in ("stt", "stt_context", "stt_vocabulary", "translator", "no_translate",
-                                             "split")}
+        overrides = {
+            k: req.get(k) for k in ("stt", "stt_context", "stt_vocabulary", "translator", "no_translate", "split")
+        }
         try:
             self.cfg = config.apply(config.load(self.profile or None), overrides)
         except SystemExit as e:
@@ -57,7 +60,11 @@ class Job:
         self.cfg["_profile"] = self.profile
         self.key = core.engine_key(self.cfg)
         self.media, self.output = req["media"], req.get("output")
-        self.subs, self.subs_track, self.subs_format = req.get("subs") or "file", req.get("subs_track"), req.get("subs_format")
+        self.subs, self.subs_track, self.subs_format = (
+            req.get("subs") or "file",
+            req.get("subs_track"),
+            req.get("subs_format"),
+        )
         self.chapters = req.get("chapters")
         if req.get("chapters_context") is not None:
             self.cfg["video"]["chapters_context"] = req["chapters_context"]
@@ -77,8 +84,10 @@ class Job:
 def _missing_models(cfg):
     """{"stt": [keys], "translator": [keys]} of the models to choose from whose files aren't
     downloaded. Translators served by a llama-server elsewhere are never downloaded."""
+
     def missing(models):
         return [k for k, m in models.items() if not fetch.path(m).exists()]
+
     remote = cfg["translate"]["server"].get("url")
     return {"stt": missing(cfg["stt"]["models"]), "translator": [] if remote else missing(cfg["translate"]["models"])}
 
@@ -187,18 +196,25 @@ class Service(QtCore.QObject):
             home = Home(self.home.profile, dict(self.home.overrides))
         if cfg is None:
             return None
-        return {**_option_values(cfg), "file": bool(cfg["audio"].get("file")),
-                "set": [k for k in OPTIONS + MODELS if k in home.overrides],
-                "stt_models": [k for k in cfg["stt"]["models"] if k != cfg["vad"]["model"]],
-                "translators": list(cfg["translate"]["models"]), "default": self._own(home) or _option_values(cfg),
-                "missing": _missing_models(cfg)}
+        return {
+            **_option_values(cfg),
+            "file": bool(cfg["audio"].get("file")),
+            "set": [k for k in OPTIONS + MODELS if k in home.overrides],
+            "stt_models": [k for k in cfg["stt"]["models"] if k != cfg["vad"]["model"]],
+            "translators": list(cfg["translate"]["models"]),
+            "default": self._own(home) or _option_values(cfg),
+            "missing": _missing_models(cfg),
+        }
 
     def _own(self, home):
         """The profile's own values of the options: with the startup overrides, not the tray's. {} if
         it doesn't load."""
         try:
-            return _option_values(self._home_cfg(Home(home.profile, {k: v for k, v in home.overrides.items()
-                                                                        if k not in OPTIONS + MODELS})))
+            return _option_values(
+                self._home_cfg(
+                    Home(home.profile, {k: v for k, v in home.overrides.items() if k not in OPTIONS + MODELS})
+                )
+            )
         except SystemExit:
             return {}
 
@@ -213,15 +229,24 @@ class Service(QtCore.QObject):
 
     def status(self):
         with self.cv:
-            return {"state": self.state, "loading": self.loading, "home": self.home.profile,
-                    "paused": self.home.paused, "active": self.cfg["_profile"] if self.cfg else None,
-                    "foreign": self._foreign(),
-                    "busy": self.job is not None or self.grace_until is not None,
-                    "settling": self._settling(),
-                    "translate": not self._unavailable(), "unavailable": self._unavailable(),
-                    "error": self.error, "live": self.live is not None, "download": fetch.current,
-                    "listening": self.live is not None and not self.live_paused,
-                    "job": self.job.profile if self.job else None, "queued": len(self.jobs)}
+            return {
+                "state": self.state,
+                "loading": self.loading,
+                "home": self.home.profile,
+                "paused": self.home.paused,
+                "active": self.cfg["_profile"] if self.cfg else None,
+                "foreign": self._foreign(),
+                "busy": self.job is not None or self.grace_until is not None,
+                "settling": self._settling(),
+                "translate": not self._unavailable(),
+                "unavailable": self._unavailable(),
+                "error": self.error,
+                "live": self.live is not None,
+                "download": fetch.current,
+                "listening": self.live is not None and not self.live_paused,
+                "job": self.job.profile if self.job else None,
+                "queued": len(self.jobs),
+            }
 
     # Jobs (HTTP threads)
 
@@ -499,8 +524,17 @@ class Service(QtCore.QObject):
 
             def work():
                 try:
-                    video.run(job.cfg, job.subs, job.media, job.output, job.subs_track, job.subs_format,
-                              job.chapters, engine=self.engine, cancel=job.cancel)
+                    video.run(
+                        job.cfg,
+                        job.subs,
+                        job.media,
+                        job.output,
+                        job.subs_track,
+                        job.subs_format,
+                        job.chapters,
+                        engine=self.engine,
+                        cancel=job.cancel,
+                    )
                     error = None
                 except BaseException as e:
                     error = _job_error(e)
@@ -591,10 +625,16 @@ class Service(QtCore.QObject):
 
 
 def _option_values(cfg):
-    return {"split": bool(cfg["audio"].get("split_channels")), "source": cfg["audio"]["source"],
-            "screen": cfg["overlay"]["screen"], "align": cfg["overlay"]["align"],
-            "translate": bool(cfg["translate"]["enabled"]), "partial": bool(cfg["translate"]["partial"]),
-            "stt": cfg["stt"]["model"], "translator": cfg["translate"]["model"]}
+    return {
+        "split": bool(cfg["audio"].get("split_channels")),
+        "source": cfg["audio"]["source"],
+        "screen": cfg["overlay"]["screen"],
+        "align": cfg["overlay"]["align"],
+        "translate": bool(cfg["translate"]["enabled"]),
+        "partial": bool(cfg["translate"]["partial"]),
+        "stt": cfg["stt"]["model"],
+        "translator": cfg["translate"]["model"],
+    }
 
 
 def _job_error(e):
@@ -612,9 +652,16 @@ def run(base_cfg, home):
     app.setQuitOnLastWindowClosed(False)
     svc = Service(base_cfg, home)
     windows = gui.Windows(base_cfg["image"]["progress_secs"])
-    server = control.serve(base_cfg, svc.translate_image, lambda data, title, region, inpaint: windows.translate(
-        data, title, lambda d, progress: svc.translate_image(d, inpaint, progress), region), svc.status, svc.submit,
-        svc.drop)
+    server = control.serve(
+        base_cfg,
+        svc.translate_image,
+        lambda data, title, region, inpaint: windows.translate(
+            data, title, lambda d, progress: svc.translate_image(d, inpaint, progress), region
+        ),
+        svc.status,
+        svc.submit,
+        svc.drop,
+    )
     tray = gui.Tray(base_cfg, windows, svc)  # kept alive for the loop
     svc.start()
     log("running; Ctrl+C to quit")

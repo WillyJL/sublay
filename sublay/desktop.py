@@ -1,4 +1,5 @@
 """The desktop entry (application menu) and autostart entry, written for the running sublay."""
+
 import os
 import shlex
 import shutil
@@ -38,20 +39,22 @@ def _exec(args):
 
 
 def entry():
-    return "\n".join([
-        "[Desktop Entry]",
-        MARK,
-        "Type=Application",
-        "Name=sublay",
-        "GenericName=Subtitles and translation",
-        "Comment=Live and offline subtitles and translation of audio, video and images",
-        f"Exec={_exec(command())}",
-        f"Icon={ICON}",
-        "Terminal=false",
-        "Categories=Utility;Accessibility;",
-        "StartupNotify=false",
-        "",
-    ])
+    return "\n".join(
+        [
+            "[Desktop Entry]",
+            MARK,
+            "Type=Application",
+            "Name=sublay",
+            "GenericName=Subtitles and translation",
+            "Comment=Live and offline subtitles and translation of audio, video and images",
+            f"Exec={_exec(command())}",
+            f"Icon={ICON}",
+            "Terminal=false",
+            "Categories=Utility;Accessibility;",
+            "StartupNotify=false",
+            "",
+        ]
+    )
 
 
 def _target(dest, default_dir):

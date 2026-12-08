@@ -1,5 +1,6 @@
 """Image translation UI: result windows, the tray icon, clipboard images. Qt objects here live on
 the GUI thread; other threads go through Windows' signals."""
+
 import itertools
 import json
 import math
@@ -232,8 +233,9 @@ class TextLayer:
                 total = sum(advances[:shown]) or 1.0
                 edges = list(itertools.accumulate(advances[:shown], initial=0.0))
                 edges = [e / total for e in edges] + [1.0] * (len(advances) - shown)
-                self.lines.append({"block": i, "text": line["text"], "quad": q, "edges": edges,
-                                   "poly": QtGui.QPolygonF(q)})
+                self.lines.append(
+                    {"block": i, "text": line["text"], "quad": q, "edges": edges, "poly": QtGui.QPolygonF(q)}
+                )
 
     @staticmethod
     def _local(line, pt):
@@ -400,8 +402,9 @@ class ResultWindow(QtWidgets.QWidget):
     def set_result(self, res):
         self._pulse.stop()
         self._progress.stop()
-        self.blocks = [([QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in q]) for q in b["quads"]], b)
-                       for b in res.blocks]
+        self.blocks = [
+            ([QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in q]) for q in b["quads"]], b) for b in res.blocks
+        ]
         if not any(b["translation"] for b in res.blocks):
             # Nothing drawn in: the "translation" is the original, so there's nothing to toggle;
             # text left as it is can still be selected.
@@ -428,15 +431,16 @@ class ResultWindow(QtWidgets.QWidget):
         """Selectable text for the image shown: the translation's lines where it was drawn in,
         the source's elsewhere."""
         translated = self._current() is self.translated
-        self.layer = TextLayer([b["drawn"] if translated and b["translation"] else b["lines"]
-                                for _, b in self.blocks])
+        self.layer = TextLayer([b["drawn"] if translated and b["translation"] else b["lines"] for _, b in self.blocks])
         self.anchor = self.focus = None
         self.update()
 
     def _image_point(self, pos):
         t = self._target()
         img = self._current()
-        return QtCore.QPointF((pos.x() - t.x()) * img.width() / t.width(), (pos.y() - t.y()) * img.height() / t.height())
+        return QtCore.QPointF(
+            (pos.x() - t.x()) * img.width() / t.width(), (pos.y() - t.y()) * img.height() / t.height()
+        )
 
     def _selected(self):
         return self.layer.text(self.anchor, self.focus) if self.anchor and self.focus else ""
@@ -591,14 +595,16 @@ class ResultWindow(QtWidgets.QWidget):
 
     def _save(self):
         base = os.path.splitext(os.path.basename(self.name))[0] or "image"
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save image", f"{base}.translated.png",
-                                                        "PNG (*.png);;JPEG (*.jpg *.jpeg);;WebP (*.webp)")
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save image", f"{base}.translated.png", "PNG (*.png);;JPEG (*.jpg *.jpeg);;WebP (*.webp)"
+        )
         if path and not self._current().save(path):
             QtWidgets.QMessageBox.warning(self, "sublay", f"Couldn't save {path}")
 
 
 class Windows(QtCore.QObject):
     """Result windows, opened and updated on the GUI thread whichever thread asks."""
+
     _open = QtCore.pyqtSignal(int, object, str, object, object)
     _done = QtCore.pyqtSignal(int, object)
     _failed = QtCore.pyqtSignal(int, str)
@@ -685,9 +691,11 @@ class _ArrowsBySize(QtWidgets.QProxyStyle):
     draws them the other way round; right-aligned labels kept clear of them."""
 
     def drawControl(self, element, option, painter, widget=None):
-        if (element == QtWidgets.QStyle.ControlElement.CE_HeaderLabel
-                and option.sortIndicator != QtWidgets.QStyleOptionHeader.SortIndicator.None_
-                and option.textAlignment & Qt.AlignmentFlag.AlignRight):
+        if (
+            element == QtWidgets.QStyle.ControlElement.CE_HeaderLabel
+            and option.sortIndicator != QtWidgets.QStyleOptionHeader.SortIndicator.None_
+            and option.textAlignment & Qt.AlignmentFlag.AlignRight
+        ):
             option = QtWidgets.QStyleOptionHeader(option)
             mark = self.pixelMetric(QtWidgets.QStyle.PixelMetric.PM_HeaderMarkSize, option, widget)
             option.rect = option.rect.adjusted(0, 0, -mark - 4, 0)
@@ -697,8 +705,9 @@ class _ArrowsBySize(QtWidgets.QProxyStyle):
         if element == QtWidgets.QStyle.PrimitiveElement.PE_IndicatorHeaderArrow:
             S = QtWidgets.QStyleOptionHeader.SortIndicator
             option = QtWidgets.QStyleOptionHeader(option)
-            option.sortIndicator = {S.SortUp: S.SortDown, S.SortDown: S.SortUp}.get(option.sortIndicator,
-                                                                                     option.sortIndicator)
+            option.sortIndicator = {S.SortUp: S.SortDown, S.SortDown: S.SortUp}.get(
+                option.sortIndicator, option.sortIndicator
+            )
         super().drawPrimitive(element, option, painter, widget)
 
 
@@ -791,8 +800,9 @@ class ModelsWindow(QtWidgets.QWidget):
         for kind, section in sections.items():
             n, size = section.childCount(), section.data(1, Qt.ItemDataRole.UserRole)
             total += size
-            section.setText(0, f"{fetch.KINDS.get(kind, 'Other files')}: {n} file{'' if n == 1 else 's'}, "
-                               f"{fetch.size_text(size)}")
+            section.setText(
+                0, f"{fetch.KINDS.get(kind, 'Other files')}: {n} file{'' if n == 1 else 's'}, {fetch.size_text(size)}"
+            )
             section.setFirstColumnSpanned(True)
         self.tree.expandAll()
         self.tree.sortItems(1, Qt.SortOrder.DescendingOrder)
@@ -801,7 +811,9 @@ class ModelsWindow(QtWidgets.QWidget):
             self.tree.resizeColumnToContents(col)
             self.tree.setColumnWidth(col, self.tree.columnWidth(col) + self.SLACK)
         n = sum(s.childCount() for s in sections.values())
-        self.total.setText(f"{n} file{'' if n == 1 else 's'}, {fetch.size_text(total)}" if n else "No models downloaded")
+        self.total.setText(
+            f"{n} file{'' if n == 1 else 's'}, {fetch.size_text(total)}" if n else "No models downloaded"
+        )
         self._selected()
 
     def _items(self):
@@ -815,8 +827,9 @@ class ModelsWindow(QtWidgets.QWidget):
         if not items:
             return
         if fetch.current and any(i.data(0, self.PATH).endswith(".part") for i in items):
-            QtWidgets.QMessageBox.warning(self, "sublay", "A download is underway; delete unfinished downloads "
-                                                          "once it's done.")
+            QtWidgets.QMessageBox.warning(
+                self, "sublay", "A download is underway; delete unfinished downloads once it's done."
+            )
             return
         size = sum(i.data(1, Qt.ItemDataRole.UserRole) for i in items)
         used = list(dict.fromkeys(u for i in items for u in i.data(2, Qt.ItemDataRole.UserRole)))
@@ -909,8 +922,10 @@ class Tray(QtWidgets.QSystemTrayIcon):
         for name in ["", *config.profiles(), None]:
             if name is None:
                 self.profiles.addSeparator()
-            a = self.profiles.addAction("Disable" if name is None else "Default" if name == "" else name,
-                                        lambda name=name: svc.set_home(name, paused=True))
+            a = self.profiles.addAction(
+                "Disable" if name is None else "Default" if name == "" else name,
+                lambda name=name: svc.set_home(name, paused=True),
+            )
             a.setCheckable(True)
             group.addAction(a)
             self.profile_actions[name] = a
@@ -926,11 +941,13 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.desktop_action = settings.addAction("Show in application menu")
         self.desktop_action.setCheckable(True)
         self.desktop_action.triggered.connect(
-            lambda on: self._setting(lambda: desktop.install() if on else desktop.uninstall(), "application menu"))
+            lambda on: self._setting(lambda: desktop.install() if on else desktop.uninstall(), "application menu")
+        )
         self.autostart_action = settings.addAction("Start on login")
         self.autostart_action.setCheckable(True)
         self.autostart_action.triggered.connect(
-            lambda on: self._setting(lambda: desktop.autostart(on), "start on login"))
+            lambda on: self._setting(lambda: desktop.autostart(on), "start on login")
+        )
         settings.aboutToShow.connect(self._refresh_settings)
         m.addSeparator()
         m.addAction("Quit", app().quit)
@@ -956,11 +973,13 @@ class Tray(QtWidgets.QSystemTrayIcon):
         # Settling covers the moments before the worker starts loading or unloading, when the
         # models still loaded aren't the chosen ones but aren't a job's either.
         if st["state"] == "loading" or st["settling"]:
-            self.pulse_look = ("job" if st["job"] is not None else "off" if st["home"] is None
-                               else "paused" if st["paused"] else "on")
+            self.pulse_look = (
+                "job" if st["job"] is not None else "off" if st["home"] is None else "paused" if st["paused"] else "on"
+            )
             if self.pulse_look not in self.pulse_frames:
                 self.pulse_frames[self.pulse_look] = [
-                    _icon(self.pulse_look, 0.75 + 0.25 * math.cos(2 * math.pi * i / 12)) for i in range(12)]
+                    _icon(self.pulse_look, 0.75 + 0.25 * math.cos(2 * math.pi * i / 12)) for i in range(12)
+                ]
             if not self.pulse.isActive():
                 self.pulse.start()
             target = st["loading"] if st["loading"] is not None else st["home"]
@@ -971,8 +990,15 @@ class Tray(QtWidgets.QSystemTrayIcon):
                 self.setIcon(_icon("off"))
                 tip = "sublay: no profile loaded"
             else:
-                self.setIcon(_icon("job" if st["busy"] or st["foreign"]
-                                   else "paused" if st["paused"] or not st["listening"] else "on"))
+                self.setIcon(
+                    _icon(
+                        "job"
+                        if st["busy"] or st["foreign"]
+                        else "paused"
+                        if st["paused"] or not st["listening"]
+                        else "on"
+                    )
+                )
                 tip = f"sublay: {profile_name(st['active'])}{' (paused)' if st['paused'] else ''}"
                 if st["job"] is not None:
                     tip = f"sublay: {profile_name(st['active'])}, video job"
@@ -1010,7 +1036,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.stt_menu.aboutToShow.connect(lambda: self._fill_models(self.stt_menu, "stt", "stt_models"))
         self.translator_menu = menu.addMenu("Translation model")
         self.translator_menu.aboutToShow.connect(
-            lambda: self._fill_models(self.translator_menu, "translator", "translators"))
+            lambda: self._fill_models(self.translator_menu, "translator", "translators")
+        )
         menu.addSeparator()
         self.reset_options_action = menu.addAction("Reset to profile's defaults", self.svc.reset_options)
         menu.aboutToShow.connect(self._refresh_options)
@@ -1058,22 +1085,27 @@ class Tray(QtWidgets.QSystemTrayIcon):
             group.addAction(a)
 
     def _fill_sources(self):
-        self._fill_choices(self.source_menu, "source", [
-            ("@DEFAULT_MONITOR@", "Default output"), ("@DEFAULT_SOURCE@", "Default input"), None,
-            *audio_sources()])
+        self._fill_choices(
+            self.source_menu,
+            "source",
+            [("@DEFAULT_MONITOR@", "Default output"), ("@DEFAULT_SOURCE@", "Default input"), None, *audio_sources()],
+        )
 
     def _fill_models(self, menu, key, models):
         opts = self.svc.options()
         missing = opts["missing"][key] if opts else []
-        self._fill_choices(menu, key, [(k, k) for k in opts[models]] if opts else [],
-                           {k: "will be downloaded" for k in missing})
+        self._fill_choices(
+            menu, key, [(k, k) for k in opts[models]] if opts else [], {k: "will be downloaded" for k in missing}
+        )
 
     def _fill_aligns(self):
         self._fill_choices(self.align_menu, "align", [("left", "Left"), ("center", "Centered")])
 
     def _fill_screens(self):
-        screens = [(i, f"{s.name() or f'Screen {i + 1}'} ({s.geometry().width()}×{s.geometry().height()})")
-                   for i, s in enumerate(QtGui.QGuiApplication.screens())]
+        screens = [
+            (i, f"{s.name() or f'Screen {i + 1}'} ({s.geometry().width()}×{s.geometry().height()})")
+            for i, s in enumerate(QtGui.QGuiApplication.screens())
+        ]
         self._fill_choices(self.screen_menu, "screen", [(-1, "Primary"), None, *screens])
 
     def _open(self, path):
@@ -1090,8 +1122,9 @@ class Tray(QtWidgets.QSystemTrayIcon):
         if not path.exists():
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(f"# Merged over the defaults in {config.ROOT / 'config.toml'}; set only what\n"
-                                "# you change here.\n")
+                path.write_text(
+                    f"# Merged over the defaults in {config.ROOT / 'config.toml'}; set only what\n# you change here.\n"
+                )
             except OSError as e:
                 self._warn(f"Couldn't create {path}: {e.strerror}")
                 return
@@ -1142,8 +1175,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
 
     def _load_last(self):
         last = config.last_profile()
-        self.svc.set_home(last if last is not None and (last == "" or last in config.profiles()) else "",
-                          paused=True)
+        self.svc.set_home(last if last is not None and (last == "" or last in config.profiles()) else "", paused=True)
 
     def _clipboard(self):
         data = read_clipboard()
@@ -1158,17 +1190,20 @@ class Tray(QtWidgets.QSystemTrayIcon):
 
     def _region(self):
         """Delayed after the menu click, so the closing menu isn't in the screenshot."""
+
         def done(data, rect):
             if data is not None:
                 self.windows.translate(data, "region", self.svc.translate_image, rect)
+
         pick_region(self.cfg, done)
 
 
 def audio_sources():
     """[(name, description)] of the PulseAudio/PipeWire sources, monitors of outputs included."""
     try:
-        out = subprocess.run(["pactl", "--format=json", "list", "sources"], capture_output=True,
-                             text=True, timeout=5, check=True).stdout
+        out = subprocess.run(
+            ["pactl", "--format=json", "list", "sources"], capture_output=True, text=True, timeout=5, check=True
+        ).stdout
         return [(s["name"], s.get("description") or s["name"]) for s in json.loads(out)]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         return []

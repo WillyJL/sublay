@@ -1,6 +1,7 @@
 """Downloads what a config needs: model files, and llama-server as upstream's prebuilt release.
 Callers hold the instance lock, so only one sublay downloads at a time. An interrupted download
 stays as <file>.part and resumes the next time the file is needed."""
+
 import hashlib
 import os
 import platform
@@ -62,8 +63,9 @@ def llama_server(cfg, cancel=None):
         return path
     machine = platform.machine()
     if sys.platform != "linux" or machine not in LLAMA_ASSETS:
-        raise SystemExit(f"no prebuilt llama-server for {sys.platform} {machine}; "
-                         "set [translate.server] binary to one of your own")
+        raise SystemExit(
+            f"no prebuilt llama-server for {sys.platform} {machine}; set [translate.server] binary to one of your own"
+        )
     flavor, sha256 = LLAMA_ASSETS[machine]
     name = f"llama-{LLAMA_BUILD}-bin-{flavor}.tar.gz"
     url = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_BUILD}/{name}"
@@ -145,8 +147,7 @@ def model_keys():
 
 
 # What model files are for, in the order the models window lists them.
-KINDS = {"stt": "Speech-to-text", "vad": "Voice detection", "translate": "Translation",
-         "image": "Text in images"}
+KINDS = {"stt": "Speech-to-text", "vad": "Voice detection", "translate": "Translation", "image": "Text in images"}
 
 
 def model_kinds():
@@ -204,7 +205,7 @@ def _get(url, dest, what, cancel=None, sha256=None):
                     kept = f" (kept {part.name} to resume)" if part.exists() else ""
                     raise SystemExit(f"couldn't download {what}: {e}{kept}") from None
                 core.log(f"{what}: {e}; retrying")
-                time.sleep(2 ** attempt)
+                time.sleep(2**attempt)
             finally:
                 _status(None)
                 core.progress(None)

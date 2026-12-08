@@ -1,5 +1,6 @@
 """Text in images: OCR on the CPU, translation through llama-server, the English drawn back over
 the erased original."""
+
 import collections
 import io
 import json
@@ -107,12 +108,19 @@ class Block:
         for i, b in enumerate(self.boxes):
             _frame(b, self.angle)
             x, y, w, h = b.x, b.y, b.w, b.h
-            corners = ((x + w, y), (x + w, y + h), (x, y + h), (x, y)) if self.vertical else \
-                ((x, y), (x + w, y), (x + w, y + h), (x, y + h))
+            corners = (
+                ((x + w, y), (x + w, y + h), (x, y + h), (x, y))
+                if self.vertical
+                else ((x, y), (x + w, y), (x + w, y + h), (x, y + h))
+            )
             nxt = self.boxes[i + 1].text if i + 1 < len(self.boxes) else None
             sep = " " if nxt and _join_text([b.text, nxt]) != b.text + nxt else ""
-            out.append({"quad": [[round(float(v), 1) for v in _rot(cx, cy, self.angle)] for cx, cy in corners],
-                        "text": b.text + sep})
+            out.append(
+                {
+                    "quad": [[round(float(v), 1) for v in _rot(cx, cy, self.angle)] for cx, cy in corners],
+                    "text": b.text + sep,
+                }
+            )
         return out
 
 
@@ -213,11 +221,18 @@ def _measure(quad, text):
 
 def _engine(det_path, rec_path):
     from rapidocr import RapidOCR
+
     key = (det_path, rec_path)
     if key not in _ocr:
-        _ocr[key] = RapidOCR(params={
-            "Global.use_cls": False, "Global.log_level": "warning", "Global.max_side_len": DET_MAX_SIDE,
-            "Det.model_path": det_path, "Rec.model_path": rec_path})
+        _ocr[key] = RapidOCR(
+            params={
+                "Global.use_cls": False,
+                "Global.log_level": "warning",
+                "Global.max_side_len": DET_MAX_SIDE,
+                "Det.model_path": det_path,
+                "Rec.model_path": rec_path,
+            }
+        )
     return _ocr[key]
 
 
@@ -235,6 +250,7 @@ def ocr(bgr, models, progress=None):
     progress.start("identifying boxes", 3)
     from rapidocr.ch_ppocr_rec import TextRecInput
     from rapidocr.utils.process_img import get_rotate_crop_image
+
     det_path, rec_path = models
     with _ocr_lock:
         eng = _engine(det_path, rec_path)
@@ -251,7 +267,7 @@ def ocr(bgr, models, progress=None):
         order = np.argsort(np.array([c.shape[1] / float(c.shape[0]) for c in crops]))
         txts, scores = [""] * len(crops), [0.0] * len(crops)
         for i in range(0, len(crops), rec.rec_batch_num):
-            idx = order[i:i + rec.rec_batch_num]
+            idx = order[i : i + rec.rec_batch_num]
             out = rec(TextRecInput(img=[crops[j] for j in idx]))
             for j, t, s in zip(idx, out.txts, out.scores):
                 txts[j], scores[j] = t, s
@@ -277,8 +293,12 @@ def _furigana(boxes):
         if not _is_kana(a.text):
             continue
         for b in boxes:
-            if (b is a or abs(a.angle - b.angle) > SAME_ANGLE_DEG or a.short >= FURIGANA_RATIO * b.short
-                    or not any(unicodedata.name(c, "").startswith("CJK UNIFIED") for c in b.text)):
+            if (
+                b is a
+                or abs(a.angle - b.angle) > SAME_ANGLE_DEG
+                or a.short >= FURIGANA_RATIO * b.short
+                or not any(unicodedata.name(c, "").startswith("CJK UNIFIED") for c in b.text)
+            ):
                 continue
             _frame(a, b.angle)
             slack = 0.3 * b.short
@@ -356,8 +376,11 @@ def _paragraphs(lines, angle, everything):
     column = [c for c in everything if not c.vertical and abs(c.angle - angle) <= SAME_ANGLE_DEG]
     for c in column:
         _frame(c, angle)
-    mates = [c for c in column
-             if abs(c.x - left) < PARAGRAPH_ALIGN * size and max(c.h, size) < LINE_SIZE_RATIO * min(c.h, size)]
+    mates = [
+        c
+        for c in column
+        if abs(c.x - left) < PARAGRAPH_ALIGN * size and max(c.h, size) < LINE_SIZE_RATIO * min(c.h, size)
+    ]
     right = max([c.x + c.w for c in mates] + [b.x + b.w for b in lines])
     column_size = float(np.median([c.h for c in mates])) if mates else size
     for c in column:
@@ -387,8 +410,11 @@ def group(boxes, apart=frozenset()):
     for i, a in enumerate(boxes):
         for j in range(i + 1, len(boxes)):
             b = boxes[j]
-            if (a.vertical != b.vertical or abs(a.angle - b.angle) > SAME_ANGLE_DEG
-                    or (id(a) in apart) != (id(b) in apart)):
+            if (
+                a.vertical != b.vertical
+                or abs(a.angle - b.angle) > SAME_ANGLE_DEG
+                or (id(a) in apart) != (id(b) in apart)
+            ):
                 continue
             _frame(b, a.angle)
             ok = _joins(a, b)
@@ -587,8 +613,9 @@ def _ink_mask(rgb, inside, size):
     px = rgb[inside].astype(np.float32)
     sample = px[:: max(1, len(px) // 4000)]
     k = min(INK_CLUSTERS, len(sample))
-    _, _, centers = cv2.kmeans(sample, k, None, (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0),
-                               2, cv2.KMEANS_PP_CENTERS)
+    _, _, centers = cv2.kmeans(
+        sample, k, None, (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0), 2, cv2.KMEANS_PP_CENTERS
+    )
     labels = np.full(inside.shape, -1, np.int32)
     labels[inside] = np.argmin(((px[:, None, :] - centers[None]) ** 2).sum(2), 1)
     on_edge = np.bincount(labels[edge], minlength=k) / edge.sum()
@@ -639,6 +666,7 @@ def _lama(cfg):
     with _lama_lock:
         if getattr(_lama, "session", None) is None:
             import onnxruntime as ort
+
             _lama.session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
     return _lama.session
 
@@ -693,24 +721,30 @@ def _inpaint_lama(session, rgba, hard, jobs, step):
     """Inpaints the masked areas with LaMa, tile by tile (see _lama_jobs); step() after each."""
     src = rgba[:, :, :3].copy()
     for (x0, y0, cw, ch), (kx, ky, kw, kh) in jobs:
-        crop = src[y0:y0 + ch, x0:x0 + cw]
-        mask = hard[y0:y0 + ch, x0:x0 + cw]
+        crop = src[y0 : y0 + ch, x0 : x0 + cw]
+        mask = hard[y0 : y0 + ch, x0 : x0 + cw]
         if not mask.any():
             step()
             continue
-        img = cv2.resize(crop, (LAMA_SIZE, LAMA_SIZE), interpolation=cv2.INTER_AREA if cw > LAMA_SIZE else cv2.INTER_CUBIC)
+        img = cv2.resize(
+            crop, (LAMA_SIZE, LAMA_SIZE), interpolation=cv2.INTER_AREA if cw > LAMA_SIZE else cv2.INTER_CUBIC
+        )
         msk = cv2.resize(mask, (LAMA_SIZE, LAMA_SIZE), interpolation=cv2.INTER_NEAREST)
         with _lama_lock:
-            out = session.run(None, {
-                "image": (img.transpose(2, 0, 1)[None] / 255).astype(np.float32),
-                "mask": (msk[None, None] > 0).astype(np.float32)})[0][0]
+            out = session.run(
+                None,
+                {
+                    "image": (img.transpose(2, 0, 1)[None] / 255).astype(np.float32),
+                    "mask": (msk[None, None] > 0).astype(np.float32),
+                },
+            )[0][0]
         out = np.clip(out.transpose(1, 2, 0), 0, 255).astype(np.uint8)
         out = cv2.resize(out, (cw, ch), interpolation=cv2.INTER_CUBIC)
         # Only the core's masked pixels: elsewhere in the crop the context was thinner.
         cx0, cy0 = max(kx - x0, 0), max(ky - y0, 0)
         cx1, cy1 = min(kx + kw - x0, cw), min(ky + kh - y0, ch)
         core_mask = mask[cy0:cy1, cx0:cx1] > 0
-        rgba[y0 + cy0:y0 + cy1, x0 + cx0:x0 + cx1, :3][core_mask] = out[cy0:cy1, cx0:cx1][core_mask]
+        rgba[y0 + cy0 : y0 + cy1, x0 + cx0 : x0 + cx1, :3][core_mask] = out[cy0:cy1, cx0:cx1][core_mask]
         step()
     dlog(f"LaMa: {len(jobs)} tiles")
 
@@ -725,8 +759,12 @@ def _inpaint(rgba, hard, x, y, w, h):
     scale = min(1.0, INPAINT_THICKNESS / min(w, h))
     if scale < 1:
         size = (max(1, round((x1 - x0) * scale)), max(1, round((y1 - y0) * scale)))
-        small = cv2.inpaint(cv2.resize(win, size, interpolation=cv2.INTER_AREA),
-                            cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST), 3, cv2.INPAINT_TELEA)
+        small = cv2.inpaint(
+            cv2.resize(win, size, interpolation=cv2.INTER_AREA),
+            cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST),
+            3,
+            cv2.INPAINT_TELEA,
+        )
         filled = cv2.resize(small, (x1 - x0, y1 - y0), interpolation=cv2.INTER_LINEAR)
     else:
         filled = cv2.inpaint(np.ascontiguousarray(win), mask, 3, cv2.INPAINT_TELEA)
@@ -737,6 +775,7 @@ def ensure_qt():
     """Fonts need a QGuiApplication; without one (standalone, no window) an offscreen one."""
     if QtGui.QGuiApplication.instance() is None:
         import os
+
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         ensure_qt.app = QtGui.QGuiApplication([])
 
@@ -783,8 +822,12 @@ def _wrapped(font, text, w, h, flags):
     for line, y in lines:
         lw = line.naturalTextWidth()
         dx = (w - lw) / 2 if flags & A.AlignHCenter else w - lw if flags & A.AlignRight else 0
-        out.append((text[line.textStart():line.textStart() + line.textLength()],
-                    QtCore.QRectF(dx, y + dy, lw, line.height())))
+        out.append(
+            (
+                text[line.textStart() : line.textStart() + line.textLength()],
+                QtCore.QRectF(dx, y + dy, lw, line.height()),
+            )
+        )
     return out
 
 
@@ -929,8 +972,13 @@ def draw(cfg, img, blocks, others):
         bl.drawn = []
         for text, r in _wrapped(f, bl.translation, w, h, flags):
             corners = (r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft())
-            bl.drawn.append({"quad": [[round(c.x(), 1), round(c.y(), 1)] for c in map(place.map, corners)],
-                             "text": text, "size": px})
+            bl.drawn.append(
+                {
+                    "quad": [[round(c.x(), 1), round(c.y(), 1)] for c in map(place.map, corners)],
+                    "text": text,
+                    "size": px,
+                }
+            )
     p.end()
 
 
@@ -1012,9 +1060,25 @@ def translate_image(data, cfg, endpoint, progress=None):
     buf = QtCore.QBuffer()
     buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
     qimg.save(buf, "PNG")
-    log(f"image {w}×{h}: {len(boxes)} boxes, {len(blocks)} blocks; OCR {t_ocr:.1f}s, "
-        f"translation {t_tr:.1f}s, total {time.time() - t0:.1f}s")
-    return Result(bytes(buf.data()), w, h, [
-        {"box": bl.bounds(), "quads": [b.quad.round(1).tolist() for b in bl.boxes], "vertical": bl.vertical,
-         "source": bl.source, "translation": bl.translation, "lines": bl.lines(), "drawn": bl.drawn}
-        for bl in everything], font_info(cfg))
+    log(
+        f"image {w}×{h}: {len(boxes)} boxes, {len(blocks)} blocks; OCR {t_ocr:.1f}s, "
+        f"translation {t_tr:.1f}s, total {time.time() - t0:.1f}s"
+    )
+    return Result(
+        bytes(buf.data()),
+        w,
+        h,
+        [
+            {
+                "box": bl.bounds(),
+                "quads": [b.quad.round(1).tolist() for b in bl.boxes],
+                "vertical": bl.vertical,
+                "source": bl.source,
+                "translation": bl.translation,
+                "lines": bl.lines(),
+                "drawn": bl.drawn,
+            }
+            for bl in everything
+        ],
+        font_info(cfg),
+    )

@@ -1,4 +1,5 @@
 """Image text: measuring OCR boxes, grouping them into blocks, and laying out translations."""
+
 import numpy as np
 import pytest
 from PyQt6 import QtGui
@@ -31,8 +32,11 @@ def test_measure_turned():
 
 
 def test_group_lines_into_blocks():
-    lines = [box(0, 0, 300, 20, "one two three four"), box(0, 26, 250, 20, "five six seven"),
-             box(0, 200, 300, 20, "far away")]
+    lines = [
+        box(0, 0, 300, 20, "one two three four"),
+        box(0, 26, 250, 20, "five six seven"),
+        box(0, 200, 300, 20, "far away"),
+    ]
     blocks = image.group(lines)
     assert [bl.source for bl in blocks] == ["one two three four five six seven", "far away"]
 
@@ -52,8 +56,11 @@ def test_group_reads_columns_right_to_left():
 
 def test_paragraphs_at_hard_breaks():
     """A short left-aligned line followed by one whose first word would have fit ends a paragraph."""
-    lines = [box(0, 0, 400, 20, "a long line that wraps over to"), box(0, 26, 100, 20, "the next."),
-             box(0, 52, 380, 20, "Another paragraph starts here")]
+    lines = [
+        box(0, 0, 400, 20, "a long line that wraps over to"),
+        box(0, 26, 100, 20, "the next."),
+        box(0, 52, 380, 20, "Another paragraph starts here"),
+    ]
     blocks = image.group(lines)
     assert [bl.source for bl in blocks] == ["a long line that wraps over to the next.", "Another paragraph starts here"]
     assert all(bl.column_size == pytest.approx(20) for bl in blocks)
@@ -110,7 +117,7 @@ def test_wrapped(qapp):
 def test_draw_reports_lines(qapp):
     cfg = config.load()
     img = QtGui.QImage(400, 200, QtGui.QImage.Format.Format_RGBA8888)
-    img.fill(0xffffffff)
+    img.fill(0xFFFFFFFF)
     (bl,) = image.group([box(50, 50, 300, 40, "元のテキスト")])
     bl.translation = "The text that was there"
     image.draw(cfg, img, [bl], [bl.bounds()])

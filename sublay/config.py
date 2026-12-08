@@ -57,8 +57,9 @@ def _profile(name, chain=()):
     data, _ = _read_merged(f"profiles/{name}.toml")
     if data is None:
         have = ", ".join(profiles()) or "none"
-        raise SystemExit(f"no profile {name}" + (f" (extended by {chain[-1]})" if chain else "")
-                         + f"; available: {have}")
+        raise SystemExit(
+            f"no profile {name}" + (f" (extended by {chain[-1]})" if chain else "") + f"; available: {have}"
+        )
     if name in chain:
         raise SystemExit(f"profiles extend each other in a loop: {' -> '.join((*chain, name))}")
     base = data.pop("extends", None)

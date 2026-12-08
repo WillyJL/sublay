@@ -1,4 +1,5 @@
 """Result windows' selectable text, and the models window."""
+
 from PyQt6 import QtCore, QtTest, QtWidgets
 
 from sublay import fetch, gui, image
@@ -7,8 +8,10 @@ P = QtCore.QPointF
 Qt = QtCore.Qt
 
 BLOCKS = [
-    [{"quad": [[0, 0], [100, 0], [100, 10], [0, 10]], "text": "hello world "},
-     {"quad": [[0, 12], [50, 12], [50, 22], [0, 22]], "text": "again"}],
+    [
+        {"quad": [[0, 0], [100, 0], [100, 10], [0, 10]], "text": "hello world "},
+        {"quad": [[0, 12], [50, 12], [50, 22], [0, 22]], "text": "again"},
+    ],
     [{"quad": [[200, 0], [200, 100], [190, 100], [190, 0]], "text": "縦書き"}],
 ]
 
@@ -39,13 +42,31 @@ def test_text_layer_words(qapp):
 
 
 def result(translated):
-    return image.Result(b"", 300, 120, [
-        {"box": [0, 0, 100, 22], "quads": [l["quad"] for l in BLOCKS[0]], "vertical": False,
-         "source": "hello world again", "translation": "Bonjour" if translated else None,
-         "lines": BLOCKS[0], "drawn": [{"quad": [[0, 0], [60, 0], [60, 20], [0, 20]], "text": "Bonjour"}]},
-        {"box": [190, 0, 10, 100], "quads": [l["quad"] for l in BLOCKS[1]], "vertical": True,
-         "source": "縦書き", "translation": None, "lines": BLOCKS[1], "drawn": []},
-    ])
+    return image.Result(
+        b"",
+        300,
+        120,
+        [
+            {
+                "box": [0, 0, 100, 22],
+                "quads": [l["quad"] for l in BLOCKS[0]],
+                "vertical": False,
+                "source": "hello world again",
+                "translation": "Bonjour" if translated else None,
+                "lines": BLOCKS[0],
+                "drawn": [{"quad": [[0, 0], [60, 0], [60, 20], [0, 20]], "text": "Bonjour"}],
+            },
+            {
+                "box": [190, 0, 10, 100],
+                "quads": [l["quad"] for l in BLOCKS[1]],
+                "vertical": True,
+                "source": "縦書き",
+                "translation": None,
+                "lines": BLOCKS[1],
+                "drawn": [],
+            },
+        ],
+    )
 
 
 def test_result_window_selects_like_text(qapp):
@@ -99,14 +120,23 @@ def test_models_window(qapp, monkeypatch):
 
     def sections():
         tree = w.tree
-        return [(tree.topLevelItem(i).text(0),
-                 [[tree.topLevelItem(i).child(j).text(c) for c in range(3)]
-                  for j in range(tree.topLevelItem(i).childCount())])
-                for i in range(tree.topLevelItemCount())]
+        return [
+            (
+                tree.topLevelItem(i).text(0),
+                [
+                    [tree.topLevelItem(i).child(j).text(c) for c in range(3)]
+                    for j in range(tree.topLevelItem(i).childCount())
+                ],
+            )
+            for i in range(tree.topLevelItemCount())
+        ]
 
     got = sections()
-    assert [name for name, _ in got] == ["Speech-to-text: 1 file, 2.0 MB", "Voice detection: 1 file, 3.0 MB",
-                                         "Other files: 1 file, 5 kB"]
+    assert [name for name, _ in got] == [
+        "Speech-to-text: 1 file, 2.0 MB",
+        "Voice detection: 1 file, 3.0 MB",
+        "Other files: 1 file, 5 kB",
+    ]
     assert got[1][1] == [["silero", "3.0 MB", "All profiles"]]
     assert got[0][1][0][2] == "Default, jpn, zho"
     assert got[2][1] == [["mystery.bin", "5 kB", ""]]
@@ -118,8 +148,9 @@ def test_models_window(qapp, monkeypatch):
     w.tree.topLevelItem(1).child(0).setSelected(True)
     assert w.delete.isEnabled()
     asked = []
-    monkeypatch.setattr(QtWidgets.QMessageBox, "question",
-                        lambda *a: asked.append(a[2]) or QtWidgets.QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox, "question", lambda *a: asked.append(a[2]) or QtWidgets.QMessageBox.StandardButton.Yes
+    )
     w._delete()
     assert not vad.exists() and stt.exists() and "downloaded again when next needed" in asked[0]
     assert [name for name, _ in sections()] == ["Speech-to-text: 1 file, 2.0 MB", "Other files: 1 file, 5 kB"]
@@ -130,6 +161,7 @@ def test_model_menu_notes_missing_models(qapp, monkeypatch):
     from types import SimpleNamespace
 
     from sublay import service
+
     cfg = gui.config.load()
     fetch.MODELS.mkdir(parents=True)
     fetch.path(cfg["stt"]["models"]["qwen3asr"]).write_bytes(b"")
@@ -139,11 +171,19 @@ def test_model_menu_notes_missing_models(qapp, monkeypatch):
     cfg["translate"]["server"]["url"] = "http://gpu:8080"
     assert service._missing_models(cfg)["translator"] == []
 
-    opts = {"stt": "whisper", "set": [], "default": {"stt": "whisper"}, "stt_models": ["qwen3asr", "whisper"],
-            "missing": {"stt": ["whisper"]}}
+    opts = {
+        "stt": "whisper",
+        "set": [],
+        "default": {"stt": "whisper"},
+        "stt_models": ["qwen3asr", "whisper"],
+        "missing": {"stt": ["whisper"]},
+    }
     tray = SimpleNamespace(svc=SimpleNamespace(options=lambda: opts))
     tray._fill_choices = lambda *a: gui.Tray._fill_choices(tray, *a)
     menu = QtWidgets.QMenu()
     gui.Tray._fill_models(tray, menu, "stt", "stt_models")
     assert [a.text() for a in menu.actions() if not a.isSeparator()] == [
-        "Profile's default (whisper, will be downloaded)", "qwen3asr", "whisper (will be downloaded)"]
+        "Profile's default (whisper, will be downloaded)",
+        "qwen3asr",
+        "whisper (will be downloaded)",
+    ]

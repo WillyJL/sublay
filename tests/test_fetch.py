@@ -21,7 +21,8 @@ def test_used():
 
 def test_model_users_and_keys(user_dir):
     (user_dir / "profiles" / "mine.toml").write_text(
-        '[translate]\nmodel = "mt"\n[translate.models.mt]\nfile = "sub/mt.gguf"\nstyle = "chat"\n')
+        '[translate]\nmodel = "mt"\n[translate.models.mt]\nfile = "sub/mt.gguf"\nstyle = "chat"\n'
+    )
     users = fetch.model_users()
     assert ("mine", "mt") in users[fetch.MODELS / "sub" / "mt.gguf"]
     gemma = users[fetch.path(config.load()["translate"]["models"]["gemma"])]
@@ -49,6 +50,7 @@ def test_model_is_there(user_dir):
 
 def test_model_without_url(user_dir):
     import pytest
+
     with pytest.raises(SystemExit, match="no url"):
         fetch.model({"file": "gone.gguf"}, "gone")
 

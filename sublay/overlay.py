@@ -1,4 +1,5 @@
 """Live click-through subtitle overlay."""
+
 import collections
 import os
 
@@ -29,11 +30,14 @@ class QtSink(core.Sink):
 
 class Overlay(QtWidgets.QWidget):
     def __init__(self, cfg):
-        super().__init__(None, QtCore.Qt.WindowType.FramelessWindowHint
-                         | QtCore.Qt.WindowType.WindowStaysOnTopHint
-                         | QtCore.Qt.WindowType.Tool
-                         | QtCore.Qt.WindowType.X11BypassWindowManagerHint
-                         | QtCore.Qt.WindowType.WindowTransparentForInput)
+        super().__init__(
+            None,
+            QtCore.Qt.WindowType.FramelessWindowHint
+            | QtCore.Qt.WindowType.WindowStaysOnTopHint
+            | QtCore.Qt.WindowType.Tool
+            | QtCore.Qt.WindowType.X11BypassWindowManagerHint
+            | QtCore.Qt.WindowType.WindowTransparentForInput,
+        )
         self.o = o = cfg["overlay"]
         self.translating = cfg["translate"]["enabled"]
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -120,14 +124,15 @@ class Overlay(QtWidgets.QWidget):
             width = sticky[key] = max(width, sticky.get(key, 0))
         lbl.setFixedWidth(width)
         fm = lbl.fontMetrics()
-        text_h = fm.boundingRect(QtCore.QRect(0, 0, width - 20, 100000),
-                                 QtCore.Qt.TextFlag.TextWordWrap, text or " ").height()
+        text_h = fm.boundingRect(
+            QtCore.QRect(0, 0, width - 20, 100000), QtCore.Qt.TextFlag.TextWordWrap, text or " "
+        ).height()
         lbl.setFixedHeight(text_h + 8)
 
     def render(self):
         shown = [v for v in self.lines.values() if v["src"]]
         draft = shown[-1] if shown and shown[-1]["draft"] else None
-        visible = [v for v in shown if not v["draft"]][-len(self.rows):]
+        visible = [v for v in shown if not v["draft"]][-len(self.rows) :]
         visible = [None] * (len(self.rows) - len(visible)) + visible
         for (src, tr, scale), v in zip(self.rows, visible):
             self._align(src, v["side"] if v else -1)
@@ -139,10 +144,16 @@ class Overlay(QtWidgets.QWidget):
             sticky = v["widths"] if not v["tr_final"] else None
             # A line already in the target language shows once, as the translation.
             same = v["tr"] == v["src"]
-            self._style(src, "" if same else v["src"], self.o["source_color"] if v["final"] else self.o["partial_color"],
-                        sticky)
-            self._style(tr, v["tr"], self.o["translation_color"] if v["tr_final"] else self.o["partial_color"],
-                        sticky, reserve=self.translating)
+            self._style(
+                src, "" if same else v["src"], self.o["source_color"] if v["final"] else self.o["partial_color"], sticky
+            )
+            self._style(
+                tr,
+                v["tr"],
+                self.o["translation_color"] if v["tr_final"] else self.o["partial_color"],
+                sticky,
+                reserve=self.translating,
+            )
         if self.status_text:
             self._style(self.rows[-1][1], self.status_text, self.o["translation_color"])
         # Single line, always reserved, eliding from the left so the newest words stay visible.
@@ -153,12 +164,12 @@ class Overlay(QtWidgets.QWidget):
         self.draft.setText(text)
         self.draft.setFixedWidth(min(fm.horizontalAdvance(text) + 28, self.width()))
         bg = self.o["background"] if text else "transparent"
-        self.draft.setStyleSheet(f"color: {self.o['partial_color']}; background: {bg}; "
-                                 "border-radius: 6px; padding: 2px 10px;")
+        self.draft.setStyleSheet(
+            f"color: {self.o['partial_color']}; background: {bg}; border-radius: 6px; padding: 2px 10px;"
+        )
         self.adjustSize()
         g = self.screen_geo
-        self.move(g.x() + (g.width() - self.width()) // 2,
-                  g.y() + g.height() - self.o["bottom_margin"] - self.height())
+        self.move(g.x() + (g.width() - self.width()) // 2, g.y() + g.height() - self.o["bottom_margin"] - self.height())
         if (any(visible) or draft or self.status_text) and not self.paused:
             self.show()
             if self.o["hide_after"]:
@@ -166,8 +177,15 @@ class Overlay(QtWidgets.QWidget):
 
     def line(self, uid, side=-1):
         if uid not in self.lines:
-            self.lines[uid] = {"side": side, "src": "", "final": False, "draft": True, "tr": "", "tr_final": False,
-                               "widths": {}}
+            self.lines[uid] = {
+                "side": side,
+                "src": "",
+                "final": False,
+                "draft": True,
+                "tr": "",
+                "tr_final": False,
+                "widths": {},
+            }
             while len(self.lines) > 20:
                 self.lines.popitem(last=False)
         return self.lines[uid]
@@ -196,4 +214,3 @@ class Overlay(QtWidgets.QWidget):
         # rendering for them would bring back the last lines after hide_after.
         if self.lines.pop(uid, None) is not None:
             self.render()
-

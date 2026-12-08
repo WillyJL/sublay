@@ -1,4 +1,5 @@
 """Audio -> VAD -> STT -> translation pipeline, shared by the live overlay and offline subtitling."""
+
 import atexit
 import collections
 import fcntl
@@ -20,6 +21,7 @@ from difflib import SequenceMatcher
 
 from . import fetch
 from .config import STATE
+
 # Keep game-only Vulkan layers out of the inference processes.
 os.environ.update(DISABLE_MANGOHUD="1", DISABLE_LSFGVK="1", DISABLE_LOW_LATENCY_LAYER="1")
 
@@ -90,7 +92,7 @@ def draw_bar(frac, text="", left=None):
             n = round(max(0.0, min(frac, 1.0)) * 20)
             bar = f"{'█' * n}{'░' * (20 - n)} {frac:4.0%}"
             bar += f"{f', {left} left' if left else ''}{f' ({text})' if text else ''}"
-            bar = bar[:shutil.get_terminal_size().columns - 1]
+            bar = bar[: shutil.get_terminal_size().columns - 1]
         if bar != _bar:
             sys.stdout.write(f"\r\033[K{bar}")
             sys.stdout.flush()
@@ -275,11 +277,20 @@ class Capture(threading.Thread):
     def _run(self):
         channels = 1 if self.channel < 0 else 2
         if self.cfg["audio"].get("file"):
+            # fmt: off
             cmd = ["ffmpeg", "-loglevel", "error", *(["-re"] if self.realtime else []),
                    "-i", self.cfg["audio"]["file"], "-f", "f32le", "-ar", str(SR), "-ac", str(channels), "-"]
+            # fmt: on
         else:
-            cmd = ["parec", f"--device={self.cfg['audio']['source']}", "--format=float32le",
-                   f"--rate={SR}", f"--channels={channels}", "--latency-msec=30", "--raw"]
+            cmd = [
+                "parec",
+                f"--device={self.cfg['audio']['source']}",
+                "--format=float32le",
+                f"--rate={SR}",
+                f"--channels={channels}",
+                "--latency-msec=30",
+                "--raw",
+            ]
         if not self.cfg["audio"].get("file"):
             # Started paused: no parec until listening (the desktop shows a recording indicator).
             self.listening.wait()
@@ -327,7 +338,7 @@ class Capture(threading.Thread):
                 pending_a.clear()
                 pending_p.clear()
             a = np.frombuffer(buf, np.float32)
-            a = a.copy() if self.channel < 0 else a[self.channel::2].copy()
+            a = a.copy() if self.channel < 0 else a[self.channel :: 2].copy()
             pending_a.append(a)
             # Silero stops hearing quiet speech after loud audio; normalize what it sees.
             self.env = max(float(np.abs(a).max()), self.env * self.agc_decay, 1e-4)
@@ -348,8 +359,9 @@ class Capture(threading.Thread):
                     u = self.current
                     if u is None:
                         if p >= self.th or not self.gate:
-                            self.current = self._new(self.pos - 1 - len(self.preroll), [*self.preroll, a],
-                                                     [0.0] * len(self.preroll) + [p])
+                            self.current = self._new(
+                                self.pos - 1 - len(self.preroll), [*self.preroll, a], [0.0] * len(self.preroll) + [p]
+                            )
                             self.preroll.clear()
                             silence, speech = 0, int(p >= self.th)
                         else:
@@ -370,15 +382,14 @@ class Capture(threading.Thread):
                         done = (u, cut)
                     elif speech and silence >= self.silence_frames:
                         keep = len(u.frames) - silence + min(silence, 6)
-                        self.current = None if self.gate else self._new(u.start + keep, u.frames[keep:],
-                                                                         u.probs[keep:])
+                        self.current = None if self.gate else self._new(u.start + keep, u.frames[keep:], u.probs[keep:])
                         if speech >= self.min_frames or not self.gate:
                             done = (u, keep)
                         else:
                             discard = u.uid
                         speech = 0
                     elif len(u.frames) >= self.max_frames:
-                        tail = u.probs[-self.split_window:]
+                        tail = u.probs[-self.split_window :]
                         cut = len(u.frames) - len(tail) + int(np.argmin(tail)) + 1
                         rest = len(u.frames) - cut
                         # The cut often lands in a pause, part of which went to the line before.
@@ -484,7 +495,7 @@ class Heard:
 
     def loudness(self, a, b):
         i, j = int((a - self.start) / self.ENV_S), int(np.ceil((b - self.start) / self.ENV_S))
-        part = self.env[max(i, 0):max(j, i + 1)]
+        part = self.env[max(i, 0) : max(j, i + 1)]
         return float(part.mean()) if len(part) else 0.0
 
 
@@ -513,8 +524,7 @@ class Crosstalk:
 
     def _across(self, h):
         """Lines from the other side overlapping h, in order."""
-        over = [l for l in self.lines.values()
-                if l.side != h.side and min(l.end, h.end) - max(l.start, h.start) > 0.2]
+        over = [l for l in self.lines.values() if l.side != h.side and min(l.end, h.end) - max(l.start, h.start) > 0.2]
         return sorted(over, key=lambda l: l.start)
 
     def _echo(self, h):
@@ -536,7 +546,7 @@ class Crosstalk:
         """False if the line repeats louder ones from the other side. Quieter lines there that
         it (with its own side's lines) repeats are dropped."""
         n = int(Heard.ENV_S * SR)
-        frames = audio[:len(audio) // n * n].reshape(-1, n) if len(audio) >= n else audio.reshape(1, -1)
+        frames = audio[: len(audio) // n * n].reshape(-1, n) if len(audio) >= n else audio.reshape(1, -1)
         h = Heard(side, start, end, _norm(text), text, np.sqrt(np.mean(np.square(frames), axis=1)))
         beaten = []
         with self.lock:
@@ -617,11 +627,20 @@ class Transcriber(threading.Thread):
 
     def _continues(self, start_s, dur_s, text):
         p = self.prev
-        if not (p and self.merge_gap > 0 and start_s - p["end"] <= self.merge_gap
-                and len(p["audio"]) / SR + dur_s <= self.merge_max):
+        if not (
+            p
+            and self.merge_gap > 0
+            and start_s - p["end"] <= self.merge_gap
+            and len(p["audio"]) / SR + dur_s <= self.merge_max
+        ):
             return False
-        return (not p["text"].endswith(self.sentence_end) or p["open"] or p["forced"]
-                or self._short(p["text"]) or self._short(text))
+        return (
+            not p["text"].endswith(self.sentence_end)
+            or p["open"]
+            or p["forced"]
+            or self._short(p["text"])
+            or self._short(text)
+        )
 
     def translated(self, uid, text, out):
         p = self.prev
@@ -639,7 +658,11 @@ class Transcriber(threading.Thread):
                     continue
                 uid, n, u = snap
                 puid, pn, pt = last_partial
-                if n < self.min_partial_frames or u.peak(n) < self.capture.min_peak or (uid == puid and (n == pn or time.monotonic() - pt < self.interval)):
+                if (
+                    n < self.min_partial_frames
+                    or u.peak(n) < self.capture.min_peak
+                    or (uid == puid and (n == pn or time.monotonic() - pt < self.interval))
+                ):
                     continue
                 last_partial = (uid, n, time.monotonic())
                 text, lang, _ = self._run(u.audio(n), u.probs[:n])
@@ -670,7 +693,7 @@ class Transcriber(threading.Thread):
             # Already on screen, and decoding the whole utterance at once lost part of it
             # (typically a quiet start before louder speech): keep what was shown and only
             # transcribe the audio that came after it.
-            rest = audio[kept[2] * self.capture.frame:] if audio is not None else ()
+            rest = audio[kept[2] * self.capture.frame :] if audio is not None else ()
             rtext = self._run(rest)[0] if len(rest) >= 0.3 * SR else ""
             dlog(f"final {uid} lost shown text, was {kept[0]!r}, got {text!r}, rest {rtext!r}")
             text, lang, pieces = kept[0] + rtext, kept[1], None
@@ -700,9 +723,14 @@ class Transcriber(threading.Thread):
             tail = lambda t: re.sub(r"[\W_]+", "", t)[-3:]
             # Shorter usually means an invented ending got fixed, but not if it shrank so much
             # that one of the halves (often a quiet one) went missing.
-            ok = jtext and _chars(jtext) >= _chars(glued) * 0.8 - 2 and (
-                len(jtext) <= len(glued) + 2
-                or (tail(jtext) == tail(text) and len(jtext) - len(p["text"]) <= len(text) * 1.5 + 3))
+            ok = (
+                jtext
+                and _chars(jtext) >= _chars(glued) * 0.8 - 2
+                and (
+                    len(jtext) <= len(glued) + 2
+                    or (tail(jtext) == tail(text) and len(jtext) - len(p["text"]) <= len(text) * 1.5 + 3)
+                )
+            )
             dlog(f"join {uid}: joined {jtext!r} {'accepted' if ok else 'rejected, glued'} {glued!r}")
             if ok:
                 text, pieces = jtext, jpieces and _shift(jpieces, real - at, at)
@@ -716,8 +744,17 @@ class Transcriber(threading.Thread):
             return
         # A forced split (max_segment_s) cuts mid-speech, and the STT tends to invent a
         # sentence end for it, so it's always joinable.
-        self.prev = {"uid": uid, "audio": audio, "probs": probs, "text": text, "start": line_start,
-                     "end": end_s, "open": False, "forced": forced, "pieces": pieces}
+        self.prev = {
+            "uid": uid,
+            "audio": audio,
+            "probs": probs,
+            "text": text,
+            "start": line_start,
+            "end": end_s,
+            "open": False,
+            "forced": forced,
+            "pieces": pieces,
+        }
         at = "" if self.capture.realtime else f"{int(line_start // 60)}:{line_start % 60:04.1f} "
         log(f"{at}{self.tag}[{lang}] {text}")
         self.sink.timing(uid, line_start, end_s, pieces)
@@ -735,8 +772,15 @@ class Transcriber(threading.Thread):
                     # Ranked: cut off is worse than copying the hints. A tie keeps the hinted
                     # result, so a line that really matches the hints isn't lost.
                     if (bare_cut, self._leaks(bare.text)) < bad:
-                        vad = "" if probs is None else (f" (speech {self._speech(probs):.1f}s, "
-                                                        f"mean vad {np.mean(probs):.2f})" if len(probs) else "")
+                        vad = (
+                            ""
+                            if probs is None
+                            else (
+                                f" (speech {self._speech(probs):.1f}s, mean vad {np.mean(probs):.2f})"
+                                if len(probs)
+                                else ""
+                            )
+                        )
                         dlog(f"{self.tag}hint leak{' (cut off)' * cut}{vad}: {r.text!r} -> {bare.text!r}")
                         r, cut = bare, bare_cut
         except tc.TranscribeError as e:
@@ -777,10 +821,10 @@ class Transcriber(threading.Thread):
     def _leaks(self, text):
         t = _norm(text)
         n = self.leak_chars
-        if n and self.leak_ctx and any(t[i:i + n] in self.leak_ctx for i in range(len(t) - n + 1)):
+        if n and self.leak_ctx and any(t[i : i + n] in self.leak_ctx for i in range(len(t) - n + 1)):
             return True
         k, terms = self.leak_run, self.leak_terms
-        return bool(k) and any("".join(terms[i:i + k]) in t for i in range(len(terms) - k + 1))
+        return bool(k) and any("".join(terms[i : i + k]) in t for i in range(len(terms) - k + 1))
 
 
 # Servers started by this process, stopped at exit even if their owner never got to it.
@@ -791,6 +835,7 @@ atexit.register(lambda: [s.stop() for s in list(_servers)])
 @dataclass(frozen=True)
 class Endpoint:
     """Where a llama-server answers: its base URL, and the API key it wants ("" for none)."""
+
     url: str
     api_key: str = ""
 
@@ -846,10 +891,12 @@ class LlamaServer:
         binary = fetch.llama_server(cfg, cancel)
         model = fetch.model(cfg["translate"]["models"][key], key, cancel)
         # The host-RAM prompt cache grows to GBs and barely hits with a sliding context window.
+        # fmt: off
         cmd = [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(self.port),
                "--device", srv["device"], "-ngl", str(srv["gpu_layers"]), "-c", str(srv["ctx"]),
                "-np", str(self.parallel), *(["--kv-unified"] if self.parallel > 1 else []),
                "--cache-ram", "0", *srv.get("extra_args", [])]
+        # fmt: on
         logf = STATE / "llama-server.log"
         logf.parent.mkdir(parents=True, exist_ok=True)
         self.logf = open(logf, "w")
@@ -947,8 +994,7 @@ class Translator(threading.Thread):
         with self.cv:
             self.dropped.add(uid)
             self.finals = collections.deque(f for f in self.finals if f[0] != uid)
-            self.history = collections.deque((h for h in self.history if h[0] != uid),
-                                             maxlen=self.history.maxlen)
+            self.history = collections.deque((h for h in self.history if h[0] != uid), maxlen=self.history.maxlen)
             self.cv.notify_all()
 
     def reset(self):
@@ -994,8 +1040,7 @@ class Translator(threading.Thread):
 
     def _job(self, uid, text, lang, is_final):
         if is_final:
-            self.history = collections.deque((h for h in self.history if h[0] != uid),
-                                             maxlen=self.history.maxlen)
+            self.history = collections.deque((h for h in self.history if h[0] != uid), maxlen=self.history.maxlen)
         if lang in self.skip:
             # Already in the target language: the line is its own translation.
             self.sink.translation(uid, text, is_final)
@@ -1041,12 +1086,15 @@ class Translator(threading.Thread):
         bare = cls.SOUND.sub("", en).strip()
         # Dropping a sound off the start leaves the next word lowercase, which the model copies.
         return bare[:1].upper() + bare[1:] if bare else en
+
     NOTE = re.compile(r"\s*\*?[(（\[［][^()（）\[\]［］]*[)）\]］]\*?")
     STARRED = re.compile(r"\*([^*]+)\*([.,!?…~]*)")
     BOLD = re.compile(r"\*\*([^*]*)(?:\*\*|$)")
     # Turn up in sentences but not in a sound or action (*knock knock*, *sighs*).
-    SENTENCE_WORDS = set("""i i'm i'll me my you you're you'll your it it's is are was be the a an
-        to of in on at for with and but so that this what how just don't can't let's we he she""".split())
+    SENTENCE_WORDS = set(
+        """i i'm i'll me my you you're you'll your it it's is are was be the a an
+        to of in on at for with and but so that this what how just don't can't let's we he she""".split()
+    )
 
     def _clean(self, out):
         # Markdown bold isn't a sound; once in the context, the model wraps every line in it.
@@ -1078,28 +1126,36 @@ class Translator(threading.Thread):
             prompt = "".join(
                 f"<|start_header_id|>Japanese<|end_header_id|>\n\n{ja}<|eot_id|>"
                 f"<|start_header_id|>English<|end_header_id|>\n\n{self._as_context(en)}<|eot_id|>"
-                for _, ja, en in history)
-            prompt += (f"<|start_header_id|>Japanese<|end_header_id|>\n\n{text}<|eot_id|>"
-                       "<|start_header_id|>English<|end_header_id|>\n\n")
+                for _, ja, en in history
+            )
+            prompt += (
+                f"<|start_header_id|>Japanese<|end_header_id|>\n\n{text}<|eot_id|>"
+                "<|start_header_id|>English<|end_header_id|>\n\n"
+            )
             out = chat(self.endpoint, self.m, prompt=prompt, stop=["<|eot_id|>"], abort=abort, slot=self.slot)
         else:
             fmt = self.m.get("prompt", "{text}")
             system = self.m.get("system")
             if system and after:
-                system += ("\n\nFor context only, these are the lines spoken right after the one you "
-                           "translate next. Never translate or mention them:\n" + "\n".join(after))
+                system += (
+                    "\n\nFor context only, these are the lines spoken right after the one you "
+                    "translate next. Never translate or mention them:\n" + "\n".join(after)
+                )
             msgs = [{"role": "system", "content": system}] if system else []
             for _, src, en in history:
-                msgs += [{"role": "user", "content": fmt.format(text=src)},
-                         {"role": "assistant", "content": self._as_context(en)}]
+                msgs += [
+                    {"role": "user", "content": fmt.format(text=src)},
+                    {"role": "assistant", "content": self._as_context(en)},
+                ]
             msgs.append({"role": "user", "content": fmt.format(text=text)})
             # Some models append translator's notes after a blank line.
             out = chat(self.endpoint, self.m, msgs, stop=["\n\n"], abort=abort, slot=self.slot)
         return None if out is None else self._clean(out)
 
 
-def chat(endpoint, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=None, slot=-1, timeout=30,
-         on_text=None):
+def chat(
+    endpoint, m, messages=None, prompt=None, max_tokens=200, stop=(), abort=None, slot=-1, timeout=30, on_text=None
+):
     """One streamed completion from the llama-server at endpoint for translator model config m: chat messages,
     or a raw prompt for completion-style models. Adds m's sampling (and for chat, request)
     extras. Returns the raw text, or None if abort() turned true while streaming. on_text(text so
@@ -1111,13 +1167,14 @@ def chat(endpoint, m, messages=None, prompt=None, max_tokens=200, stop=(), abort
         pick = lambda d: d.get("content", "")
     else:
         path = "/v1/chat/completions"
-        body = {"messages": messages, "max_tokens": max_tokens, "stop": list(stop), **sampling,
-                **m.get("request", {})}
+        body = {"messages": messages, "max_tokens": max_tokens, "stop": list(stop), **sampling, **m.get("request", {})}
         pick = lambda d: (d.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
     body.update(stream=True, cache_prompt=True, id_slot=slot)
     conn = endpoint.connect(timeout)
     try:
-        conn.request("POST", endpoint.path(path), json.dumps(body), endpoint.headers(**{"Content-Type": "application/json"}))
+        conn.request(
+            "POST", endpoint.path(path), json.dumps(body), endpoint.headers(**{"Content-Type": "application/json"})
+        )
         resp = conn.getresponse()
         if resp.status != 200:
             raise OSError(f"llama-server HTTP {resp.status}: {resp.read(500).decode(errors='replace')}")
@@ -1148,11 +1205,13 @@ def wants_translation(text, skip, ascii_is_english=True):
 
 
 # Common in English, rare as words in other Latin-script languages (no "a", "do", "no", "in").
-ENGLISH_WORDS = frozenset("""
+ENGLISH_WORDS = frozenset(
+    """
 the and of to is it you that for with this was are be have not on at by from or but they we he
 she i my your what all can will just if there their his her has had were been would about which
 when out up how don't it's i'm get got like do does did
-""".split())
+""".split()
+)
 ENGLISH_MIN_SHARE = 0.15
 ENGLISH_MIN_WORDS = 12
 
@@ -1169,8 +1228,10 @@ def reads_english(texts):
 
 def same_text(a, b):
     """Equal but for case, spacing and punctuation: a translation that echoed its source."""
+
     def norm(t):
         return "".join(c for c in unicodedata.normalize("NFKC", t).casefold() if c.isalnum())
+
     return norm(a) == norm(b)
 
 
@@ -1218,11 +1279,11 @@ class ListTranslator:
             return [self._unnote(s, t) for s, t in zip(texts, self._one_by_one(texts, [], done))]
         out, history = [], []
         for chunk in self._chunks(texts):
-            notes = context[len(out):len(out) + len(chunk)] if context and self.takes_context else []
+            notes = context[len(out) : len(out) + len(chunk)] if context and self.takes_context else []
             system = self.system
             if any(notes):
                 system += f"\n\n{context_intro}\n" + "\n".join(f"{i}. {n}" for i, n in enumerate(notes, 1) if n)
-                dlog("list context:\n" + system[len(self.system):].strip())
+                dlog("list context:\n" + system[len(self.system) :].strip())
             got = self._numbered(chunk, history, system, lambda n: done(len(out) + n))
             if got is None:
                 dlog(f"numbered list didn't come back whole; {len(chunk)} items one by one")
@@ -1260,8 +1321,10 @@ class ListTranslator:
     def _numbered(self, texts, history, system, done):
         msgs = [{"role": "system", "content": system}] if system else []
         if history:
-            msgs += [{"role": "user", "content": self.fmt.format(text=self._listed([s for s, _ in history]))},
-                     {"role": "assistant", "content": self._listed([t for _, t in history])}]
+            msgs += [
+                {"role": "user", "content": self.fmt.format(text=self._listed([s for s, _ in history]))},
+                {"role": "assistant", "content": self._listed([t for _, t in history])},
+            ]
         msgs.append({"role": "user", "content": self.fmt.format(text=self._listed(texts))})
         chars = sum(len(t) for t in texts)
 
@@ -1270,8 +1333,15 @@ class ListTranslator:
             if nums := [int(m[1]) for m in self.NUMBERED_START.finditer(text)]:
                 done(min(max(nums) - 1, len(texts)))
 
-        raw = chat(self.endpoint, self.m, msgs, max_tokens=64 + 4 * chars + 8 * len(texts),
-                   slot=self.slot, timeout=120, on_text=seen)
+        raw = chat(
+            self.endpoint,
+            self.m,
+            msgs,
+            max_tokens=64 + 4 * chars + 8 * len(texts),
+            slot=self.slot,
+            timeout=120,
+            on_text=seen,
+        )
         dlog("list translation:\n" + raw)
         got, last = {}, None
         for line in raw.strip().splitlines():
@@ -1296,15 +1366,23 @@ class ListTranslator:
         history = [(None, s, t) for s, t in history]
         for text in texts:
             if self.m["style"] == "vntl":
-                t = self.tr.translate(text, history[-self.context_lines:])
+                t = self.tr.translate(text, history[-self.context_lines :])
             else:
                 msgs = [{"role": "system", "content": system}] if system else []
-                for _, s, tr in history[-self.context_lines:]:
-                    msgs += [{"role": "user", "content": self.fmt.format(text=s)},
-                             {"role": "assistant", "content": tr}]
+                for _, s, tr in history[-self.context_lines :]:
+                    msgs += [{"role": "user", "content": self.fmt.format(text=s)}, {"role": "assistant", "content": tr}]
                 msgs.append({"role": "user", "content": self.fmt.format(text=text)})
-                t = self._clean(chat(self.endpoint, self.m, msgs, max_tokens=64 + 4 * len(text),
-                                     stop=["\n\n"], slot=self.slot, timeout=120))
+                t = self._clean(
+                    chat(
+                        self.endpoint,
+                        self.m,
+                        msgs,
+                        max_tokens=64 + 4 * len(text),
+                        stop=["\n\n"],
+                        slot=self.slot,
+                        timeout=120,
+                    )
+                )
                 # The system prompt asks for a numbered list; a lone item may still get a "1.".
                 if m := self.NUMBERED.match(t):
                     t = m[2].strip()
@@ -1339,8 +1417,13 @@ class NoTranslator:
 def engine_key(cfg):
     """What decides the models an Engine loads: configs with the same key can share one."""
     stt, tr = cfg["stt"], cfg["translate"]
-    key = {"vad": stt["models"][cfg["vad"]["model"]], "stt": stt["models"][stt["model"]],
-           "backend": stt["backend"], "device": stt["device"], "translate": tr["enabled"]}
+    key = {
+        "vad": stt["models"][cfg["vad"]["model"]],
+        "stt": stt["models"][stt["model"]],
+        "backend": stt["backend"],
+        "device": stt["device"],
+        "translate": tr["enabled"],
+    }
     if tr["enabled"]:
         key.update(translator=tr["models"][tr["model"]], server=tr["server"])
     return json.dumps(key, sort_keys=True)
@@ -1402,8 +1485,9 @@ class Pipeline:
             crosstalk = self.crosstalk = Crosstalk(dedupe, sink, self.translator) if split and dedupe else None
             for channel in (0, 1) if split else (-1,):
                 capture = Capture(cfg, engine.vad_model, uids, channel, realtime=live)
-                t = Transcriber(cfg, session, stt_lock, capture, sink, self.translator, partials=live,
-                                crosstalk=crosstalk)
+                t = Transcriber(
+                    cfg, session, stt_lock, capture, sink, self.translator, partials=live, crosstalk=crosstalk
+                )
                 capture.on_final = lambda *final, q=t.finals: q.put(final)
                 capture.on_end = lambda q=t.finals: q.put(None)
                 self.captures.append(capture)

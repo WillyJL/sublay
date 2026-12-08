@@ -1,4 +1,5 @@
 """Text handling around translation: what gets translated, and cleaning what comes back."""
+
 import pytest
 
 from sublay import config, core
@@ -38,28 +39,34 @@ def test_collapse_and_bad_translation():
     assert not core.bad_translation("こんにちは", "Hello")
 
 
-@pytest.mark.parametrize("raw, clean", [
-    ('"Hello there."', "Hello there."),
-    ("「そうか」", "そうか"),
-    ("It's 'fine', right", "It's 'fine', right"),
-    ("Hello (laughs)", "Hello"),
-    ("**Bold** move", "Bold move"),
-    ("*Just a little longer.*", "Just a little longer."),
-    ("*knock knock*", "*knock knock*"),
-])
+@pytest.mark.parametrize(
+    "raw, clean",
+    [
+        ('"Hello there."', "Hello there."),
+        ("「そうか」", "そうか"),
+        ("It's 'fine', right", "It's 'fine', right"),
+        ("Hello (laughs)", "Hello"),
+        ("**Bold** move", "Bold move"),
+        ("*Just a little longer.*", "Just a little longer."),
+        ("*knock knock*", "*knock knock*"),
+    ],
+)
 def test_translator_clean(cfg, raw, clean):
     tr = core.Translator(cfg, core.Endpoint("http://127.0.0.1:1"), core.Sink())
     assert tr._clean(raw) == clean
 
 
-@pytest.mark.parametrize("src, out, want", [
-    ("こんにちは", "Hello (likely referring to Bob)", "Hello"),
-    ("こんにちは", "Hi [a] (b)", "Hi"),
-    ("【限定】セール", "[Limited] Sale (note)", "[Limited] Sale (note)"),
-    ("（笑）", "(laughs)", "(laughs)"),
-    ("ガタッ", "(clatter)", "(clatter)"),
-    ("彼は", "He said (maybe) hi", "He said (maybe) hi"),
-])
+@pytest.mark.parametrize(
+    "src, out, want",
+    [
+        ("こんにちは", "Hello (likely referring to Bob)", "Hello"),
+        ("こんにちは", "Hi [a] (b)", "Hi"),
+        ("【限定】セール", "[Limited] Sale (note)", "[Limited] Sale (note)"),
+        ("（笑）", "(laughs)", "(laughs)"),
+        ("ガタッ", "(clatter)", "(clatter)"),
+        ("彼は", "He said (maybe) hi", "He said (maybe) hi"),
+    ],
+)
 def test_unnote(src, out, want):
     assert core.ListTranslator._unnote(src, out) == want
 
