@@ -76,6 +76,7 @@ class Block:
     angle: float
     vertical: bool
     source: str = ""
+    # "" when translating failed, None when it's left as it is (already English).
     translation: str = ""
     # Set on paragraphs split out of a left-aligned column: drawn left-aligned, at the column's
     # line height, so its lines keep their indent and size whatever their ascenders/descenders.
@@ -85,6 +86,8 @@ class Block:
     # Filled in when erasing.
     ink: tuple = None
     bg: tuple = None
+    # Filled in when drawing: the translation's lines as drawn, see lines().
+    drawn: list = field(default_factory=list)
 
     def frame_rect(self):
         x0 = min(b.x for b in self.boxes)
@@ -95,6 +98,23 @@ class Block:
 
     def bounds(self):
         return _bounds([b.quad for b in self.boxes])
+
+    def lines(self):
+        """The source's lines, for selecting them over the image: {quad, text}, the quad's corners
+        in image pixels in the order top left, top right, bottom right, bottom left as the line
+        reads (a column's top is its right side), text with what joins it to the next line, so
+        a block's texts together are its source."""
+        out = []
+        for i, b in enumerate(self.boxes):
+            _frame(b, self.angle)
+            x, y, w, h = b.x, b.y, b.w, b.h
+            corners = ((x + w, y), (x + w, y + h), (x, y + h), (x, y)) if self.vertical else \
+                ((x, y), (x + w, y), (x + w, y + h), (x, y + h))
+            nxt = self.boxes[i + 1].text if i + 1 < len(self.boxes) else None
+            sep = " " if nxt and _join_text([b.text, nxt]) != b.text + nxt else ""
+            out.append({"quad": [[round(float(v), 1) for v in _rot(cx, cy, self.angle)] for cx, cy in corners],
+                        "text": b.text + sep})
+        return out
 
 
 def _bounds(quads):
@@ -150,7 +170,12 @@ class Result:
     png: bytes
     w: int
     h: int
+    # In reading order: {box, quads, vertical, source, translation (see Block), lines (the
+    # source's, see Block.lines), drawn (the translation's lines as drawn, alike, each with the
+    # font's pixel size too)}.
     blocks: list = field(default_factory=list)
+    # The font the translations are drawn in: {family, weight}, as CSS takes them.
+    font: dict = None
 
 
 def _rot(x, y, deg):
@@ -349,9 +374,9 @@ def _paragraphs(lines, angle, everything):
     return out, column_size if len(out) > 1 else None
 
 
-def group(boxes, obstacles=()):
+def group(boxes, apart=frozenset()):
     """Merges lines into blocks, each in reading order, and orders the blocks. Lines don't join
-    across any of obstacles (other text left as it is) or each other."""
+    across each other, nor lines whose ids are in apart (text left as it is) with the rest."""
     parent = list(range(len(boxes)))
 
     def find(i):
@@ -363,12 +388,13 @@ def group(boxes, obstacles=()):
     for i, a in enumerate(boxes):
         for j in range(i + 1, len(boxes)):
             b = boxes[j]
-            if a.vertical != b.vertical or abs(a.angle - b.angle) > SAME_ANGLE_DEG:
+            if (a.vertical != b.vertical or abs(a.angle - b.angle) > SAME_ANGLE_DEG
+                    or (id(a) in apart) != (id(b) in apart)):
                 continue
             _frame(b, a.angle)
             ok = _joins(a, b)
             if ok:
-                others = [c for c in (*boxes, *obstacles) if abs(c.angle - a.angle) <= SAME_ANGLE_DEG]
+                others = [c for c in boxes if abs(c.angle - a.angle) <= SAME_ANGLE_DEG]
                 for c in others:
                     _frame(c, a.angle)
                 ok = not _between(a, b, others)
@@ -388,11 +414,13 @@ def group(boxes, obstacles=()):
         vertical = members[0].vertical
         # Columns read right to left, lines top to bottom.
         members.sort(key=(lambda b: -(b.x + b.w)) if vertical else (lambda b: b.y))
-        parts, column_size = _paragraphs(members, angle, [*boxes, *obstacles])
+        parts, column_size = _paragraphs(members, angle, boxes)
         for part in parts:
             blocks.append(Block(part, angle, vertical, _join_text([b.text for b in part]), column_size=column_size))
-        for b in members:
-            _frame(b, angle)
+    # Framing a block's neighbours to measure it turned theirs back to their own angles.
+    for bl in blocks:
+        for b in bl.boxes:
+            _frame(b, bl.angle)
 
     vertical_chars = sum(len(b.source) for b in blocks if b.vertical)
     right_to_left = vertical_chars > sum(len(b.source) for b in blocks) / 2
@@ -734,6 +762,33 @@ def _fit(font, text, w, h, max_px, flags, min_px=MIN_FONT_PX):
     return best
 
 
+def _wrapped(font, text, w, h, flags):
+    """The lines drawText(QRectF(0, 0, w, h), flags, text) draws, laid out as Qt does: (text,
+    QRectF of its ink's line box), the text with the spaces it wrapped at."""
+    A = QtCore.Qt.AlignmentFlag
+    layout = QtGui.QTextLayout(text, font)
+    opt = QtGui.QTextOption()
+    opt.setWrapMode(QtGui.QTextOption.WrapMode.WordWrap)
+    layout.setTextOption(opt)
+    leading = QtGui.QFontMetricsF(font).leading()
+    layout.beginLayout()
+    lines, height = [], -leading
+    while (line := layout.createLine()).isValid():
+        line.setLineWidth(w)
+        height = math.ceil(height + leading)
+        lines.append((line, height))
+        height += line.height()
+    layout.endLayout()
+    dy = (h - height) / 2 if flags & A.AlignVCenter else 0
+    out = []
+    for line, y in lines:
+        lw = line.naturalTextWidth()
+        dx = (w - lw) / 2 if flags & A.AlignHCenter else w - lw if flags & A.AlignRight else 0
+        out.append((text[line.textStart():line.textStart() + line.textLength()],
+                    QtCore.QRectF(dx, y + dy, lw, line.height())))
+    return out
+
+
 def _room(rect, others, W, H):
     """Free space (left, right, up, down) around an axis-aligned rect before other text or the
     image edge."""
@@ -785,11 +840,24 @@ def _unoverlap(rect, others, gap):
     return x, y, w, h
 
 
+def draw_font(cfg):
+    """The font translations are drawn in, at no particular size."""
+    im = cfg["image"]
+    f = QtGui.QFont(im["font"] or cfg["overlay"]["font"])
+    f.setWeight(QtGui.QFont.Weight.Bold if im["bold"] else QtGui.QFont.Weight.Normal)
+    return f
+
+
+def font_info(cfg):
+    """{family, weight} of the font Qt really draws translations in, after any fallback."""
+    info = QtGui.QFontInfo(draw_font(cfg))
+    return {"family": info.family(), "weight": int(info.weight())}
+
+
 def draw(cfg, img, blocks, others):
     """Draws each block's translation into its place on the QImage. others: [x, y, w, h] of all
     text in the image, which text that doesn't fit may grow up to but not into."""
     im = cfg["image"]
-    family = im["font"] or cfg["overlay"]["font"]
     W, H = img.width(), img.height()
     p = QtGui.QPainter(img)
     p.setRenderHints(QtGui.QPainter.RenderHint.Antialiasing | QtGui.QPainter.RenderHint.TextAntialiasing)
@@ -817,12 +885,11 @@ def draw(cfg, img, blocks, others):
             if np.std(lefts) < 0.25 * size < np.std(rights):
                 align = A.AlignLeft
         flags = int(align | A.AlignVCenter) | int(T.TextWordWrap)
-        font = QtGui.QFont(family)
-        font.setWeight(QtGui.QFont.Weight.Bold if im["bold"] else QtGui.QFont.Weight.Normal)
+        f = draw_font(cfg)
         max_px = size * 0.85
 
         def fit(w, h, min_px=MIN_FONT_PX):
-            return _fit(font, bl.translation, *((h, w) if turn else (w, h)), max_px, flags, min_px)
+            return _fit(f, bl.translation, *((h, w) if turn else (w, h)), max_px, flags, min_px)
 
         px = fit(w, h)
         if px is None and bl.angle == 0:
@@ -841,7 +908,7 @@ def draw(cfg, img, blocks, others):
                 px = fit(w, h)
         if px is None:
             px = fit(w, h, 6) or 6
-        font.setPixelSize(px)
+        f.setPixelSize(px)
         cx, cy = _rot(x + w / 2, y + h / 2, bl.angle)
         if turn:
             w, h = h, w
@@ -849,7 +916,7 @@ def draw(cfg, img, blocks, others):
         p.translate(cx, cy)
         p.rotate(bl.angle + turn)
         rect = QtCore.QRectF(-w / 2, -h / 2, w, h)
-        p.setFont(font)
+        p.setFont(f)
         ink = QtGui.QColor(*bl.ink) if bl.ink else QtGui.QColor("black")
         bg = QtGui.QColor(*bl.bg) if bl.bg else QtGui.QColor("white")
         o = max(1.0, px / 12)
@@ -859,6 +926,12 @@ def draw(cfg, img, blocks, others):
         p.setPen(ink)
         p.drawText(rect, flags, bl.translation)
         p.restore()
+        place = QtGui.QTransform().translate(cx, cy).rotate(bl.angle + turn).translate(-w / 2, -h / 2)
+        bl.drawn = []
+        for text, r in _wrapped(f, bl.translation, w, h, flags):
+            corners = (r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft())
+            bl.drawn.append({"quad": [[round(c.x(), 1), round(c.y(), 1)] for c in map(place.map, corners)],
+                             "text": text, "size": px})
     p.end()
 
 
@@ -911,25 +984,31 @@ def translate_image(data, cfg, port, progress=None):
     kept = [b for i, b in enumerate(kept) if i not in furi]
     english = core.reads_english([b.text for b in kept if not core.wants_translation(b.text, skip)])
     wanted = {id(b) for b in kept if core.wants_translation(b.text, skip, english)}
-    left = [b for b in kept if id(b) not in wanted]
-    blocks = group([b for b in kept if id(b) in wanted], left)
+    # Text left as it is is grouped too, apart from the rest, so it can be selected in place.
+    everything = group(kept, frozenset(id(b) for b in kept if id(b) not in wanted))
+    blocks = [bl for bl in everything if id(bl.boxes[0]) in wanted]
+    translating = {id(bl) for bl in blocks}
     owner = {id(b): bl for bl in blocks for b in bl.boxes}
     for i, base in furi.items():
         if bl := owner.get(id(base)):
             bl.ruby.append(boxes_kept[i])
-    for bl in blocks:
-        dlog(f"block {'V' if bl.vertical else 'H'} {bl.angle:+.0f}° {bl.bounds()} {bl.source!r}")
+    for bl in everything:
+        if id(bl) in translating:
+            dlog(f"block {'V' if bl.vertical else 'H'} {bl.angle:+.0f}° {bl.bounds()} {bl.source!r}")
+        else:
+            bl.translation = None
     if blocks:
         tr = ImageTranslator(cfg, port)
         for bl, out in zip(blocks, tr.translate([bl.source for bl in blocks], progress)):
             # Already English (sent along when the image's plain-ASCII text didn't read as
             # English): left as it is.
-            bl.translation = "" if core.same_text(out, bl.source) else out
-            log(f"  {bl.source} -> {out}{' (unchanged)' if not bl.translation and out else ''}")
+            bl.translation = None if out and core.same_text(out, bl.source) else out
+            log(f"  {bl.source} -> {out}{' (unchanged)' if bl.translation is None else ''}")
     t_tr = time.time() - t0 - t_ocr
     todo = [bl for bl in blocks if bl.translation]
     erase(cfg, rgba, todo, lama, progress)
     qimg = QtGui.QImage(rgba.data, w, h, 4 * w, QtGui.QImage.Format.Format_RGBA8888).copy()
+    left = [b for bl in everything if id(bl) not in translating for b in bl.boxes]
     draw(cfg, qimg, todo, [bl.bounds() for bl in blocks] + [_bounds([b.quad]) for b in left])
     buf = QtCore.QBuffer()
     buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
@@ -938,4 +1017,5 @@ def translate_image(data, cfg, port, progress=None):
         f"translation {t_tr:.1f}s, total {time.time() - t0:.1f}s")
     return Result(bytes(buf.data()), w, h, [
         {"box": bl.bounds(), "quads": [b.quad.round(1).tolist() for b in bl.boxes], "vertical": bl.vertical,
-         "source": bl.source, "translation": bl.translation} for bl in blocks])
+         "source": bl.source, "translation": bl.translation, "lines": bl.lines(), "drawn": bl.drawn}
+        for bl in everything], font_info(cfg))

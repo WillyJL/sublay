@@ -212,7 +212,8 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def _result(res):
-    return {"png": base64.b64encode(res.png).decode(), "w": res.w, "h": res.h, "blocks": res.blocks}
+    return {"png": base64.b64encode(res.png).decode(), "w": res.w, "h": res.h, "blocks": res.blocks,
+            "font": res.font}
 
 
 def _failure(e):
