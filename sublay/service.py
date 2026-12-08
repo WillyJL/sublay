@@ -21,6 +21,8 @@ from .overlay import Bridge, Overlay, QtSink
 # switching profiles. OVERLAY ones only need the overlay rebuilt, not listening restarted.
 OPTIONS = ("split", "source", "screen", "align", "translate", "partial")
 OVERLAY = ("screen", "align")
+# Options the tray can also set back to the profile's own value, by dropping the override.
+DEFAULTABLE = ("source", "screen", "align")
 
 
 class Home:
@@ -136,25 +138,37 @@ class Service(QtCore.QObject):
         self.changed.emit()
 
     def set_option(self, key, value):
-        """One of OPTIONS, for what the user chose and what they choose after it."""
+        """One of OPTIONS, for what the user chose and what they choose after it; None goes back
+        to each profile's own value."""
         with self.cv:
             if self.home.profile is None:
                 return
-            self.home.overrides[key] = value
+            if value is None:
+                self.home.overrides.pop(key, None)
+            else:
+                self.home.overrides[key] = value
             self.cv.notify_all()
-        log(f"option {key}: {value}")
+        log(f"option {key}: {'profile default' if value is None else value}")
         self.changed.emit()
 
     def options(self):
-        """What the tray's options are for what the user chose, or None with nothing chosen."""
+        """What the tray's options are for what the user chose, or None with nothing chosen.
+        "default" has the profile's own values of DEFAULTABLE, "set" the ones overridden."""
         with self.cv:
             cfg = self._home_config()
+            profile, overridden = self.home.profile, [k for k in DEFAULTABLE if k in self.home.overrides]
         if cfg is None:
             return None
+        try:
+            own = config.load(profile or None)
+        except SystemExit:
+            own = cfg
         return {"split": bool(cfg["audio"].get("split_channels")), "source": cfg["audio"]["source"],
                 "file": bool(cfg["audio"].get("file")), "screen": cfg["overlay"]["screen"],
                 "align": cfg["overlay"]["align"], "translate": bool(cfg["translate"]["enabled"]),
-                "partial": bool(cfg["translate"]["partial"])}
+                "partial": bool(cfg["translate"]["partial"]), "set": overridden,
+                "default": {"source": own["audio"]["source"], "screen": own["overlay"]["screen"],
+                            "align": own["overlay"]["align"]}}
 
     def reset(self):
         with self.cv:

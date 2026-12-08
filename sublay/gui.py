@@ -578,14 +578,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.source_menu.aboutToShow.connect(self._fill_sources)
         self.screen_menu = menu.addMenu("Overlay screen")
         self.screen_menu.aboutToShow.connect(self._fill_screens)
-        align = menu.addMenu("Overlay alignment")
-        group = QtGui.QActionGroup(align)
-        self.align_actions = {}
-        for value, label in (("left", "Left"), ("center", "Centered")):
-            a = align.addAction(label, lambda value=value: self.svc.set_option("align", value))
-            a.setCheckable(True)
-            group.addAction(a)
-            self.align_actions[value] = a
+        self.align_menu = menu.addMenu("Overlay alignment")
+        self.align_menu.aboutToShow.connect(self._fill_aligns)
         menu.addSeparator()
         self.split_action = menu.addAction("Split channels")
         self.translate_action = menu.addAction("Translate")
@@ -601,20 +595,24 @@ class Tray(QtWidgets.QSystemTrayIcon):
         if opts is None:
             return
         self.source_menu.setEnabled(not opts["file"])
-        self.align_actions.get(opts["align"], self.align_actions["left"]).setChecked(True)
         self.split_action.setChecked(opts["split"])
         self.translate_action.setChecked(opts["translate"])
         self.partial_action.setChecked(opts["partial"])
         self.partial_action.setEnabled(opts["translate"])
 
     def _fill_choices(self, menu, key, choices):
-        """choices: [(value, label) or None for a separator]; the current value is checked, and
-        listed even when it isn't among them."""
+        """choices: [(value, label) or None for a separator], after the profile's default; the
+        current value is checked, and listed even when it isn't among them."""
         menu.clear()
         opts = self.svc.options()
-        current = opts[key] if opts else None
-        if current is not None and current not in [c[0] for c in choices if c]:
+        if opts is None:
+            return
+        labels = {c[0]: c[1] for c in choices if c}
+        default = opts["default"][key]
+        current = opts[key] if key in opts["set"] else None
+        if current is not None and current not in labels:
             choices = [*choices, None, (current, str(current))]
+        choices = [(None, f"Profile's default ({labels.get(default, default)})"), None, *choices]
         group = QtGui.QActionGroup(menu)
         for c in choices:
             if c is None:
@@ -630,6 +628,9 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self._fill_choices(self.source_menu, "source", [
             ("@DEFAULT_MONITOR@", "Default output"), ("@DEFAULT_SOURCE@", "Default input"), None,
             *audio_sources()])
+
+    def _fill_aligns(self):
+        self._fill_choices(self.align_menu, "align", [("left", "Left"), ("center", "Centered")])
 
     def _fill_screens(self):
         screens = [(i, f"{s.name() or f'Screen {i + 1}'} ({s.geometry().width()}×{s.geometry().height()})")
