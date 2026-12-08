@@ -498,9 +498,9 @@ class Tray(QtWidgets.QSystemTrayIcon):
             group.addAction(a)
             self.profile_actions[name] = a
         m.addSeparator()
-        self.options_menu = m.addMenu("Options")
+        self.options_menu = m.addMenu("Options (this session)")
         self._build_options(self.options_menu)
-        settings = m.addMenu("Settings")
+        settings = m.addMenu("Settings (persistent)")
         settings.addAction("Edit config…", self._edit_config)
         settings.addAction("Open profiles folder", lambda: self._open(config.USER / "profiles"))
         settings.addAction("Open models folder", lambda: self._open(config.DATA / "models"))
