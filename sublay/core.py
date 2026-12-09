@@ -16,8 +16,10 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from typing import Any
 
 from . import fetch
 from .config import STATE
@@ -30,7 +32,8 @@ import numpy as np
 SR = 16000
 
 DEBUG = False
-tc = None
+# transcribe_cpp, once load_tc imports it.
+tc: Any = None
 
 
 # Extra receivers of every log line (without the time), e.g. a --video client of live mode.
@@ -225,7 +228,8 @@ class Capture(threading.Thread):
     def __init__(self, cfg, vad_model, uids, channel=-1, realtime=True):
         super().__init__(daemon=True)
         self.cfg = cfg
-        self.on_final = None
+        # on_final(uid, audio, start, end, forced, probs), set before the thread starts.
+        self.on_final: Callable[..., Any] = lambda *a: None
         self.on_end = lambda: None
         self.uids = uids
         self.channel = channel
@@ -240,11 +244,12 @@ class Capture(threading.Thread):
         self.min_frames = int(v["min_speech_ms"] / ms)
         self.max_frames = int(v["max_segment_s"] * 1000 / ms)
         self.split_window = int(3000 / ms)
-        self.preroll = collections.deque(maxlen=int(v["preroll_ms"] / ms))
+        self.preroll_frames = int(v["preroll_ms"] / ms)
+        self.preroll = collections.deque(maxlen=self.preroll_frames)
         self.gate = v.get("gate", True)
         self.min_peak = v.get("min_peak", 0.0)
         # Ungated: leading non-speech longer than this is split into its own line at onset.
-        self.lead_max = self.preroll.maxlen + int(1000 / ms)
+        self.lead_max = self.preroll_frames + int(1000 / ms)
         self.agc_max = v["agc_max_gain"]
         self.agc_decay = 0.5 ** (ms / 500)
         self.reset_frames = int(v.get("reset_after_s", 0) * 1000 / ms)
@@ -303,6 +308,7 @@ class Capture(threading.Thread):
         silence = speech = 0
         deaf = False
         while True:
+            assert self.proc.stdout is not None
             buf = self.proc.stdout.read(nbytes)
             if len(buf) < nbytes and self.restart:
                 # parec stopped by pause(): start it again once listening resumes.
@@ -377,7 +383,7 @@ class Capture(threading.Thread):
                     done = discard = None
                     forced = False
                     if onset and len(u.frames) > self.lead_max:
-                        cut = len(u.frames) - 1 - self.preroll.maxlen
+                        cut = len(u.frames) - 1 - self.preroll_frames
                         self.current = self._new(u.start + cut, u.frames[cut:], u.probs[cut:])
                         done = (u, cut)
                     elif speech and silence >= self.silence_frames:
@@ -711,6 +717,7 @@ class Transcriber(threading.Thread):
             # Re-transcribing the joined audio fixes words split at the cut, but the model
             # sometimes invents an ending for it; fall back to gluing the halves if it grew.
             p = self.prev
+            assert p is not None
             gap = np.zeros(int(min(start_s - p["end"], 0.3) * SR), np.float32)
             joined = np.concatenate([p["audio"], gap, audio])
             glued = p["text"] + ("" if _wide(p["text"][-1]) or _wide(text[0]) else " ") + text
@@ -841,6 +848,8 @@ class Endpoint:
 
     def connect(self, timeout):
         u = urllib.parse.urlsplit(self.url)
+        if not u.hostname:
+            raise ValueError(f"no host in {self.url!r}")
         cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
         return cls(u.hostname, u.port, timeout=timeout)
 
@@ -974,7 +983,7 @@ class Translator(threading.Thread):
         # Time spent translating final lines, and how many: the pace a second pass can expect.
         self.final_secs, self.final_n = 0.0, 0
         self.stopped = False
-        self.on_final_translation = lambda uid, text, out: None
+        self.on_final_translation: Callable[..., Any] = lambda uid, text, out: None
 
     def stop(self):
         """Ends the thread once the line in hand, if any, is done."""
@@ -1028,6 +1037,7 @@ class Translator(threading.Thread):
                 else:
                     job, is_final = self.pending_partial, False
                     self.pending_partial = None
+                    assert job is not None
                     if job[0] in self.done_uids or job[1] == self.last_partial_text:
                         continue
                 self.busy = True
@@ -1281,9 +1291,10 @@ class ListTranslator:
         for chunk in self._chunks(texts):
             notes = context[len(out) : len(out) + len(chunk)] if context and self.takes_context else []
             system = self.system
-            if any(notes):
-                system += f"\n\n{context_intro}\n" + "\n".join(f"{i}. {n}" for i, n in enumerate(notes, 1) if n)
-                dlog("list context:\n" + system[len(self.system) :].strip())
+            if system and any(notes):
+                intro = f"\n\n{context_intro}\n" + "\n".join(f"{i}. {n}" for i, n in enumerate(notes, 1) if n)
+                system += intro
+                dlog("list context:\n" + intro.strip())
             got = self._numbered(chunk, history, system, lambda n: done(len(out) + n))  # noqa: B023
             if got is None:
                 dlog(f"numbered list didn't come back whole; {len(chunk)} items one by one")
@@ -1394,6 +1405,7 @@ class ListTranslator:
 
 class NoTranslator:
     skip = ()
+    on_final_translation: Callable[..., Any] | None = None
 
     def final(self, *a):
         pass

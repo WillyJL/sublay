@@ -9,6 +9,7 @@ malloc.limit_arenas()
 
 import os
 import sys
+from typing import Any
 
 from . import completion, config
 
@@ -23,6 +24,11 @@ PATH_OPTIONS = (
     "--install-desktop",
     "--uninstall-desktop",
 )
+
+
+def _complete(action: Any, completer):
+    """Sets argcomplete's completer for action, an attribute argparse doesn't declare."""
+    action.completer = completer
 
 
 def glue_dash_paths(argv, options):
@@ -80,22 +86,29 @@ def main():
     vc = cfg["video"]
 
     shared = ap.add_argument_group("shared options")
-    shared.add_argument("-p", "--profile", help="merge profiles/PROFILE.toml over config.toml").completer = lambda **_: (
-        config.profiles()
+    _complete(
+        shared.add_argument("-p", "--profile", help="merge profiles/PROFILE.toml over config.toml"),
+        lambda **_: config.profiles(),
     )
     shared.add_argument(
         "--stt",
         **choices([k for k in cfg["stt"]["models"] if k != cfg["vad"]["model"]], cfg["stt"]["model"]),
         help="speech-to-text model",
     )
-    shared.add_argument(
-        "--stt-context", metavar="TEXT", help="describe the audio to the STT (overrides stt.context)"
-    ).completer = argcomplete.SuppressCompleter()
-    shared.add_argument(
-        "--stt-vocabulary",
-        metavar="TERMS",
-        help="comma-separated terms to bias the STT towards (overrides stt.vocabulary)",
-    ).completer = argcomplete.SuppressCompleter()
+    _complete(
+        shared.add_argument(
+            "--stt-context", metavar="TEXT", help="describe the audio to the STT (overrides stt.context)"
+        ),
+        argcomplete.SuppressCompleter(),
+    )
+    _complete(
+        shared.add_argument(
+            "--stt-vocabulary",
+            metavar="TERMS",
+            help="comma-separated terms to bias the STT towards (overrides stt.vocabulary)",
+        ),
+        argcomplete.SuppressCompleter(),
+    )
     shared.add_argument(
         "--translator", **choices(list(cfg["translate"]["models"]), cfg["translate"]["model"]), help="translation model"
     )
@@ -113,25 +126,32 @@ def main():
         help="subtitle a video or audio file offline (see --video-subs); an audio file's video, "
         "when one is written, is its cover art or black",
     )
-    mode.add_argument(
-        "--image",
-        metavar="SRC",
-        help="translate the text in an image: a file, - for stdin, clip for the clipboard, or "
-        "region to select part of the screen; "
-        "shown in a window unless -o is given",
-    ).completer = lambda prefix, **kw: (
-        [s for s in ("clip", "region", "-") if s.startswith(prefix)] + list(argcomplete.FilesCompleter()(prefix, **kw))
+    _complete(
+        mode.add_argument(
+            "--image",
+            metavar="SRC",
+            help="translate the text in an image: a file, - for stdin, clip for the clipboard, or "
+            "region to select part of the screen; "
+            "shown in a window unless -o is given",
+        ),
+        lambda prefix, **kw: (
+            [s for s in ("clip", "region", "-") if s.startswith(prefix)]
+            + list(argcomplete.FilesCompleter()(prefix, **kw))
+        ),
     )
-    mode.add_argument(
-        "--fetch",
-        nargs="*",
-        metavar="KEY",
-        help="download what is selected now (VAD, STT, llama-server and translator, OCR, LaMa), "
-        "the given model keys, or all models",
-    ).completer = lambda **_: [
-        "all",
-        *dict.fromkeys([*cfg["stt"]["models"], *cfg["translate"]["models"], *cfg["image"]["models"]]),
-    ]
+    _complete(
+        mode.add_argument(
+            "--fetch",
+            nargs="*",
+            metavar="KEY",
+            help="download what is selected now (VAD, STT, llama-server and translator, OCR, LaMa), "
+            "the given model keys, or all models",
+        ),
+        lambda **_: [
+            "all",
+            *dict.fromkeys([*cfg["stt"]["models"], *cfg["translate"]["models"], *cfg["image"]["models"]]),
+        ],
+    )
     mode.add_argument(
         "--install-desktop",
         nargs="?",
@@ -207,13 +227,16 @@ def main():
         "or auto: translation when the subtitles are, else combined (always with "
         "--video-subs no)",
     )
-    video.add_argument(
-        "--video-chapters-context",
-        type=int,
-        metavar="N",
-        help="show the model the first N lines said in each chapter (with --video-subs no, "
-        f"from subtitles next to or in MEDIA), 0 = off; [{vc['chapters_context']}]",
-    ).completer = argcomplete.SuppressCompleter()
+    _complete(
+        video.add_argument(
+            "--video-chapters-context",
+            type=int,
+            metavar="N",
+            help="show the model the first N lines said in each chapter (with --video-subs no, "
+            f"from subtitles next to or in MEDIA), 0 = off; [{vc['chapters_context']}]",
+        ),
+        argcomplete.SuppressCompleter(),
+    )
 
     img = ap.add_argument_group("--image options")
     img.add_argument(

@@ -472,6 +472,7 @@ def _ffmpeg(cmd, duration, what, report=core.progress):
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as p:
         _procs.add(p)
         try:
+            assert p.stdout is not None
             for line in p.stdout:
                 key, _, value = line.strip().partition("=")
                 if key == "out_time_us" and value.isdigit() and duration:
@@ -545,6 +546,7 @@ def hw_encoder(cfg, codec, pix_fmt, w, h):
             continue
         test = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=black:s={w}x{h}:d=0.1"]
         if kind == "vaapi":
+            assert dev is not None
             test += ["-vaapi_device", dev, "-vf", f"format={fmt},hwupload"]
         else:
             test += ["-pix_fmt", "p010le" if fmt == "p010" else fmt]
@@ -857,7 +859,7 @@ def mux(media, out, info, files=None, langs=None, chapters=None, tmp=None, repor
     media's. Subtitles out's container can't hold as they are are converted, or dropped if
     they're images; so are attachments outside Matroska, and audio is converted. An audio file
     gets a video of its cover art or black (made in tmp)."""
-    files = files or {}
+    files, langs = files or {}, langs or {}
     suffix = out.suffix.lower()
     plain = UNSTYLED.get(suffix)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(media)]
@@ -1195,16 +1197,16 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
     sink = Collector(duration(info), translating)
     pipeline = core.Pipeline(cfg, sink, live=False, engine=engine)
     running.append(pipeline)
-    tr = pipeline.translator
-    refining = translating and s["second_pass"]
-    if refining and (tr.m["style"] == "vntl" or not tr.m.get("system")):
+    tr = pipeline.translator if isinstance(pipeline.translator, core.Translator) else None
+    refining = tr is not None and s["second_pass"]
+    if tr is not None and refining and (tr.m["style"] == "vntl" or not tr.m.get("system")):
         log("second pass skipped: the translator has no system prompt to put lookahead in")
         refining = False
 
     # Every line again, at the first pass's pace per translation (lines that were joined were
     # translated more than once there), the lines heard so far extrapolated over the file.
     def second_pass():
-        if not (refining and sink.heard and tr.final_n):
+        if not (tr is not None and refining and sink.heard and sink.duration and tr.final_n):
             return 0
         lines = sum(1 for l in sink.lines.values() if l.src) * sink.duration / sink.heard
         return tr.final_secs / tr.final_n * lines * REFINE_COST
@@ -1224,6 +1226,8 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
             at = end
         _check()
         if how != "no":
+            # Chapters are only translated when translating, which needs a server.
+            assert pipeline.server is not None
             at = put_chapters(pipeline.server.endpoint, at, [(l.start, l.src) for l in lines])
     finally:
         pipeline.stop()
@@ -1263,6 +1267,8 @@ def _run_job(cfg, mode, media, output, track, fmt, how, engine, running, tmp):
         if out:
             _write_video(mode, cfg, media, out, info, {}, None, chapter_file, step, dur, at, tmp)
         return
+    # Not writing files only, so out is the output video.
+    assert out is not None
     styled = mode == "burn" or out.suffix.lower() in MATROSKA
     files = {}
     for t in tracks:
