@@ -17,6 +17,23 @@ async function check(port) {
   }
 }
 
+const ALL_URLS = { origins: ["<all_urls>"] };
+const access = document.getElementById("access");
+
+async function showAccess() {
+  access.hidden = await browser.permissions.contains(ALL_URLS);
+}
+
+document.getElementById("grant").addEventListener("click", async () => {
+  await browser.permissions.request(ALL_URLS);
+  await showAccess();
+  check(Number(portInput.value) || DEFAULT_PORT);
+});
+
+showAccess();
+browser.permissions.onAdded.addListener(showAccess);
+browser.permissions.onRemoved.addListener(showAccess);
+
 browser.storage.local.get("port").then(({ port = DEFAULT_PORT }) => {
   portInput.value = port;
   check(port);

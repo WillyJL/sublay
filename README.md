@@ -203,7 +203,8 @@ too); hovering the image shows the translated text. The text on it can be select
 where it's drawn, as in the window. *Translate image in a window* instead has sublay open the image in
 one of its result windows, translating there, like `--image`. It only works while live mode runs with a profile loaded; it's served on
 `127.0.0.1:8738` (`[live] port`; the add-on's preferences take the same port and show whether
-sublay answers).
+sublay answers). It needs Firefox 128 or later, and access to all websites, to read images and put
+their translations in the page; if that's refused or revoked, its preferences ask for it again.
 
 The add-on isn't signed. To try it until the browser restarts, open `about:debugging` → This
 Firefox → Load Temporary Add-on… and pick `extension/firefox/manifest.json`. To keep it installed, build `sublay.xpi` with

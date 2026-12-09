@@ -1,15 +1,16 @@
 {
-  "manifest_version": 2,
+  "manifest_version": 3,
   "name": "sublay",
   "version": "0.1.0",
   "description": "Translate the text in an image with a running sublay (sublay --live).",
   "browser_specific_settings": {
     "gecko": {
       "id": "sublay@sublay.local",
-      "strict_min_version": "115.0"
+      "strict_min_version": "128.0"
     }
   },
-  "permissions": ["menus", "storage", "<all_urls>"],
+  "permissions": ["menus", "scripting", "storage"],
+  "host_permissions": ["<all_urls>"],
   "background": {
     "scripts": ["background.js"]
   },

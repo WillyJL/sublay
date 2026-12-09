@@ -1,6 +1,7 @@
 "use strict";
-// A persistent background page (Manifest V2): a translation can take a minute, longer than
-// Firefox lets an idle MV3 event page live with a request in flight.
+// An event page: Firefox stops it after about 30 s without extension API calls or events, and a
+// pending fetch isn't one, so keepingAlive() makes calls while a translation can take longer.
+// Everything lasting is in the pages' content scripts and the menus, which outlive it.
 
 const DEFAULT_PORT = 8738;
 const MENU = "sublay";
@@ -14,9 +15,11 @@ const TITLES = {
   original: "Show translated image",
 };
 
-browser.menus.create({ id: MENU, title: TITLES.none, contexts: ["image"] });
-browser.menus.create({ id: WINDOW, title: "Translate image in a window", contexts: ["image"] });
-browser.menus.create({ id: MENU_TEXT, title: TITLES.translated, contexts: ["page", "selection"], visible: false });
+browser.runtime.onInstalled.addListener(() => {
+  browser.menus.create({ id: MENU, title: TITLES.none, contexts: ["image"] });
+  browser.menus.create({ id: WINDOW, title: "Translate image in a window", contexts: ["image"] });
+  browser.menus.create({ id: MENU_TEXT, title: TITLES.translated, contexts: ["page", "selection"], visible: false });
+});
 
 let shown = 0;
 
@@ -44,17 +47,33 @@ browser.menus.onHidden.addListener(() => {
   browser.menus.update(MENU_TEXT, { visible: false });
 });
 
+// Host permissions can be refused or revoked in about:addons; the options page asks for them.
+const ALL_URLS = { origins: ["<all_urls>"] };
+
 browser.menus.onClicked.addListener(async (info, tab) => {
   if (!tab) return;
-  if (info.menuItemId === MENU || info.menuItemId === MENU_TEXT) await translateInPage(info, tab);
-  else if (info.menuItemId === WINDOW) await translateInWindow(info, tab);
+  if (!(await browser.permissions.contains(ALL_URLS))) {
+    await browser.runtime.openOptionsPage();
+    return;
+  }
+  if (info.menuItemId === MENU || info.menuItemId === MENU_TEXT) await keepingAlive(() => translateInPage(info, tab));
+  else if (info.menuItemId === WINDOW) await keepingAlive(() => translateInWindow(info, tab));
 });
 
+async function keepingAlive(work) {
+  const timer = setInterval(() => browser.runtime.getPlatformInfo(), 10000);
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+  }
+}
+
 const inject = async (info, tab) => {
-  const where = { frameId: info.frameId, matchAboutBlank: true, runAt: "document_start" };
+  const target = { tabId: tab.id, frameIds: [info.frameId] };
   // Through the extension, so the page's CSP can't block it: what the CSSOM can't set.
-  await browser.tabs.insertCSS(tab.id, { file: "content.css", ...where });
-  await browser.tabs.executeScript(tab.id, { file: "content.js", ...where });
+  await browser.scripting.insertCSS({ target, files: ["content.css"] });
+  await browser.scripting.executeScript({ target, files: ["content.js"], injectImmediately: true });
 };
 
 const port = async () => (await browser.storage.local.get("port")).port || DEFAULT_PORT;

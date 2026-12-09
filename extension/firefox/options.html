@@ -5,13 +5,17 @@
 <style>
   body { font: 14px sans-serif; margin: 1em; }
   input { width: 6em; }
-  #status { margin-top: 0.8em; }
+  #status, #access { margin-top: 0.8em; }
 </style>
 </head>
 <body>
 <label>sublay port <input id="port" type="number" min="1" max="65535"></label>
 <button id="save">Save</button>
 <div id="status"></div>
+<div id="access" hidden>
+  sublay needs access to all websites, to read images, translate them in the page and reach sublay
+  itself. <button id="grant">Allow</button>
+</div>
 <script src="options.js"></script>
 </body>
 </html>
