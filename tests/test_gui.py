@@ -77,7 +77,7 @@ def test_result_window_selects_like_text(qapp):
     # No PNG to decode here: stand in the original for the translated image.
     w.translated = original.copy()
     w._relayer()
-    assert [l["text"] for l in w.layer.lines] == ["Bonjour", "縦書き"]
+    assert [l.text for l in w.layer.lines] == ["Bonjour", "縦書き"]
     QtTest.QTest.mousePress(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(2, 5))
     QtTest.QTest.mouseMove(w, QtCore.QPoint(195, 99))
     QtTest.QTest.mouseRelease(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(195, 99))
@@ -87,7 +87,7 @@ def test_result_window_selects_like_text(qapp):
     assert not w.show_original and w.anchor is None
     QtTest.QTest.keyClick(w, Qt.Key.Key_Space)
     assert w.show_original
-    assert [l["text"] for l in w.layer.lines] == ["hello world ", "again", "縦書き"]
+    assert [l.text for l in w.layer.lines] == ["hello world ", "again", "縦書き"]
     # Double-click a word (Qt sends press, release, double click, release), then drag on by
     # whole words before letting go.
     at = QtCore.QPoint(80, 5)

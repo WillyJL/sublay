@@ -12,10 +12,10 @@ from . import core
 
 class Bridge(QtCore.QObject):
     # side (-1 mixed, 0 left, 1 right), uid, text, language, final, draft
-    source = QtCore.pyqtSignal(int, int, str, str, bool, bool)
+    source = QtCore.pyqtSignal(int, int, str, str, bool, bool)  # ty: ignore[missing-argument]
     # uid, text, final
-    translation = QtCore.pyqtSignal(int, str, bool)
-    drop = QtCore.pyqtSignal(int)
+    translation = QtCore.pyqtSignal(int, str, bool)  # ty: ignore[missing-argument]
+    drop = QtCore.pyqtSignal(int)  # ty: ignore[missing-argument]
 
 
 class QtSink(core.Sink):
@@ -30,12 +30,11 @@ class QtSink(core.Sink):
 class Overlay(QtWidgets.QWidget):
     def __init__(self, cfg):
         super().__init__(
-            None,
-            QtCore.Qt.WindowType.FramelessWindowHint
+            flags=QtCore.Qt.WindowType.FramelessWindowHint
             | QtCore.Qt.WindowType.WindowStaysOnTopHint
             | QtCore.Qt.WindowType.Tool
             | QtCore.Qt.WindowType.X11BypassWindowManagerHint
-            | QtCore.Qt.WindowType.WindowTransparentForInput,
+            | QtCore.Qt.WindowType.WindowTransparentForInput
         )
         self.o = o = cfg["overlay"]
         self.translating = cfg["translate"]["enabled"]
@@ -77,10 +76,14 @@ class Overlay(QtWidgets.QWidget):
         self.draft.setFixedHeight(self.draft.fontMetrics().height() + 8)
         lay.addWidget(self.draft, alignment=align)
         self.lines = collections.OrderedDict()
-        self.hide_timer = QtCore.QTimer(self, singleShot=True, timeout=self.hide)
+        self.hide_timer = QtCore.QTimer(self)
+        self.hide_timer.setSingleShot(True)
+        self.hide_timer.timeout.connect(self.hide)
         self.status_text = ""
         self.paused = False
-        self.status_timer = QtCore.QTimer(self, singleShot=True, timeout=lambda: self.status(""))
+        self.status_timer = QtCore.QTimer(self)
+        self.status_timer.setSingleShot(True)
+        self.status_timer.timeout.connect(lambda: self.status(""))
         self.render()
 
     def set_paused(self, paused):

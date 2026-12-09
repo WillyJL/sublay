@@ -93,8 +93,8 @@ def _missing_models(cfg):
 
 
 class Service(QtCore.QObject):
-    changed = QtCore.pyqtSignal()
-    _call = QtCore.pyqtSignal(object)
+    changed = QtCore.pyqtSignal()  # ty: ignore[missing-argument]
+    _call = QtCore.pyqtSignal(object)  # ty: ignore[missing-argument]
 
     def __init__(self, base_cfg, home):
         super().__init__()
@@ -669,8 +669,9 @@ def run(base_cfg, home):
     signal.signal(signal.SIGINT, lambda *a: app.quit())
     signal.signal(signal.SIGTERM, lambda *a: app.quit())
     # Let the Python interpreter run so signal handlers fire while Qt's loop is idle.
-    tick = QtCore.QTimer(interval=200, timeout=lambda: None)
-    tick.start()
+    tick = QtCore.QTimer()
+    tick.timeout.connect(lambda: None)
+    tick.start(200)
     try:
         app.exec()
     finally:

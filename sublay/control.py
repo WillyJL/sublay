@@ -380,8 +380,9 @@ def _standalone(cfg, data, title, region, output, lock):
     signal.signal(signal.SIGINT, lambda *a: qapp.quit())
     signal.signal(signal.SIGTERM, lambda *a: qapp.quit())
     # Let the Python interpreter run so signal handlers fire while Qt's loop is idle.
-    tick = gui.QtCore.QTimer(interval=200, timeout=lambda: None)
-    tick.start()
+    tick = gui.QtCore.QTimer()
+    tick.timeout.connect(lambda: None)
+    tick.start(200)
     qapp.exec()
 
 

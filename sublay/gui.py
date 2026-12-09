@@ -1,6 +1,7 @@
 """Image translation UI: result windows, the tray icon, clipboard images. Qt objects here live on
 the GUI thread; other threads go through Windows' signals."""
 
+import dataclasses
 import itertools
 import json
 import math
@@ -21,12 +22,23 @@ from .core import log
 Qt = QtCore.Qt
 
 
+_app = None
+
+
 def app():
     """The QApplication, created if there's none yet."""
+    global _app
     if QtWidgets.QApplication.instance() is None:
-        app.created = QtWidgets.QApplication(["sublay"])
-        setup(app.created)
+        _app = QtWidgets.QApplication(["sublay"])
+        setup(_app)
     return QtWidgets.QApplication.instance()
+
+
+def _add(menu, *args):
+    """menu.addAction(*args), which PyQt's stubs say may return None."""
+    a = menu.addAction(*args)
+    assert a is not None
+    return a
 
 
 def setup(qapp):
@@ -115,7 +127,7 @@ class Selector(QtWidgets.QWidget):
     Esc cancels. Selections can't span screens."""
 
     def __init__(self, screen, shot, part, done):
-        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
+        super().__init__(flags=Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
         self.shot, self.part, self.done = shot, part, done
         self.origin = self.rect_ = None
         self.setCursor(Qt.CursorShape.CrossCursor)
@@ -128,14 +140,15 @@ class Selector(QtWidgets.QWidget):
         p.drawImage(QtCore.QRectF(self.rect()), self.shot, QtCore.QRectF(self.part))
         dim = QtGui.QPainterPath()
         dim.addRect(QtCore.QRectF(self.rect()))
-        if self.rect_:
+        sel = self.rect_ if self.rect_ is not None and not self.rect_.isNull() else None
+        if sel is not None:
             hole = QtGui.QPainterPath()
-            hole.addRect(QtCore.QRectF(self.rect_))
+            hole.addRect(QtCore.QRectF(sel))
             dim = dim.subtracted(hole)
         p.fillPath(dim, QtGui.QColor(0, 0, 0, 110))
-        if self.rect_:
+        if sel is not None:
             p.setPen(QtGui.QPen(QtGui.QColor("#ffe9a8"), 2))
-            p.drawRect(self.rect_)
+            p.drawRect(sel)
         else:
             f = p.font()
             f.setPixelSize(18)
@@ -152,19 +165,20 @@ class Selector(QtWidgets.QWidget):
         elif e.button() == Qt.MouseButton.RightButton:
             self.done(None)
 
-    def _span(self, pos):
-        a, b = self.origin, pos.toPoint()
+    @staticmethod
+    def _span(a, pos):
+        b = pos.toPoint()
         return QtCore.QRect(min(a.x(), b.x()), min(a.y(), b.y()), abs(b.x() - a.x()), abs(b.y() - a.y()))
 
     def mouseMoveEvent(self, e):
         if self.origin is not None:
-            self.rect_ = self._span(e.position())
+            self.rect_ = self._span(self.origin, e.position())
             self.update()
 
     def mouseReleaseEvent(self, e):
         if e.button() != Qt.MouseButton.LeftButton or self.origin is None:
             return
-        r = self._span(e.position())
+        r = self._span(self.origin, e.position())
         self.origin = self.rect_ = None
         if r.width() < 8 or r.height() < 8:
             self.update()
@@ -174,6 +188,10 @@ class Selector(QtWidgets.QWidget):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape:
             self.done(None)
+
+
+# The open Selectors, kept alive until a selection ends.
+_selectors = []
 
 
 def pick_region(cfg, done):
@@ -212,7 +230,19 @@ def pick_region(cfg, done):
         w.showFullScreen()
         w.raise_()
         w.activateWindow()
-    pick_region.selectors = selectors
+    global _selectors
+    _selectors = selectors
+
+
+@dataclasses.dataclass
+class _Line:
+    """A TextLayer line: edges are its character boundaries along it, 0-1."""
+
+    block: int
+    text: str
+    quad: list[QtCore.QPointF]
+    edges: list[float]
+    poly: QtGui.QPolygonF
 
 
 class TextLayer:
@@ -233,14 +263,12 @@ class TextLayer:
                 total = sum(advances[:shown]) or 1.0
                 edges = list(itertools.accumulate(advances[:shown], initial=0.0))
                 edges = [e / total for e in edges] + [1.0] * (len(advances) - shown)
-                self.lines.append(
-                    {"block": i, "text": line["text"], "quad": q, "edges": edges, "poly": QtGui.QPolygonF(q)}
-                )
+                self.lines.append(_Line(i, line["text"], q, edges, QtGui.QPolygonF(q)))
 
     @staticmethod
     def _local(line, pt):
         """pt in line's quad as (along, across), each 0-1 inside it."""
-        q0, q1, _, q3 = line["quad"]
+        q0, q1, _, q3 = line.quad
         ax, ay = q1.x() - q0.x(), q1.y() - q0.y()
         bx, by = q3.x() - q0.x(), q3.y() - q0.y()
         dx, dy = pt.x() - q0.x(), pt.y() - q0.y()
@@ -252,7 +280,7 @@ class TextLayer:
     def line_at(self, pt):
         """Index of the line under pt (image pixels), or None."""
         for i, line in enumerate(self.lines):
-            if line["poly"].containsPoint(pt, Qt.FillRule.OddEvenFill):
+            if line.poly.containsPoint(pt, Qt.FillRule.OddEvenFill):
                 return i
         return None
 
@@ -272,7 +300,7 @@ class TextLayer:
         if (near := self._nearest(pt)) is None:
             return None
         i, u = near
-        edges = self.lines[i]["edges"]
+        edges = self.lines[i].edges
         return i, min(range(len(edges)), key=lambda k: abs(edges[k] - u))
 
     def word(self, pt):
@@ -282,7 +310,7 @@ class TextLayer:
             return None
         i, u = near
         line = self.lines[i]
-        text, edges = line["text"], line["edges"]
+        text, edges = line.text, line.edges
         if not text:
             return (i, 0), (i, 0)
         # The character under pt, or the line's last that takes room.
@@ -297,7 +325,7 @@ class TextLayer:
 
     @staticmethod
     def _aspect(line):
-        q0, q1, _, q3 = line["quad"]
+        q0, q1, _, q3 = line.quad
         h = math.hypot(q3.x() - q0.x(), q3.y() - q0.y())
         return math.hypot(q1.x() - q0.x(), q1.y() - q0.y()) / h if h else 1.0
 
@@ -306,7 +334,7 @@ class TextLayer:
         a, b = sorted((a, b))
         for i in range(a[0], b[0] + 1):
             start = a[1] if i == a[0] else 0
-            end = b[1] if i == b[0] else len(self.lines[i]["text"])
+            end = b[1] if i == b[0] else len(self.lines[i].text)
             if end > start:
                 yield i, start, end
 
@@ -316,27 +344,27 @@ class TextLayer:
         out, block = "", None
         for i, start, end in self._spans(a, b):
             line = self.lines[i]
-            if block is not None and line["block"] != block:
+            if block is not None and line.block != block:
                 out = out.rstrip() + "\n"
-            out += line["text"][start:end]
-            block = line["block"]
+            out += line.text[start:end]
+            block = line.block
         return out.strip()
 
     def everything(self):
         """Positions spanning all the text, or None without any."""
         if not self.lines:
             return None
-        return (0, 0), (len(self.lines) - 1, len(self.lines[-1]["text"]))
+        return (0, 0), (len(self.lines) - 1, len(self.lines[-1].text))
 
     def highlight(self, a, b):
         """Polygons (image pixels) covering the text between positions a and b."""
         out = []
         for i, start, end in self._spans(a, b):
             line = self.lines[i]
-            u0, u1 = line["edges"][start], line["edges"][end]
+            u0, u1 = line.edges[start], line.edges[end]
             if u1 <= u0:
                 continue
-            q0, q1, q2, q3 = line["quad"]
+            q0, q1, q2, q3 = line.quad
             top0, top1 = q0 + (q1 - q0) * u0, q0 + (q1 - q0) * u1
             bottom0, bottom1 = q3 + (q2 - q3) * u0, q3 + (q2 - q3) * u1
             out.append(QtGui.QPolygonF([top0, top1, bottom1, bottom0]))
@@ -353,7 +381,7 @@ class ResultWindow(QtWidgets.QWidget):
     DRAG_PX = 4
 
     def __init__(self, original, title, region=None, progress=None, progress_secs=0.5):
-        super().__init__(None, Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
+        super().__init__(flags=Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setMouseTracking(True)
         self.original = original
@@ -377,20 +405,26 @@ class ResultWindow(QtWidgets.QWidget):
             # Over the selected area: the client area exactly where the text was on screen.
             self.setGeometry(region)
         # Dimmed and pulsing while translating, as in the browser extension (dimmer there).
-        self._pulse = QtCore.QTimer(self, interval=30, timeout=self.update)
+        self._pulse = QtCore.QTimer(self)
+        self._pulse.setInterval(30)
+        self._pulse.timeout.connect(self.update)
         self._pulse_start = QtCore.QElapsedTimer()
         self._pulse_start.start()
         self._pulse.start()
         self.progress, self.progress_text = progress, None
-        self._progress = QtCore.QTimer(self, interval=max(1, int(progress_secs * 1000)), timeout=self._poll)
+        self._progress = QtCore.QTimer(self)
+        self._progress.setInterval(max(1, int(progress_secs * 1000)))
+        self._progress.timeout.connect(self._poll)
         if progress is not None and progress_secs > 0:
             self._progress.start()
 
     def _poll(self):
-        self.progress_text = self.progress.text()
+        if self.progress is not None:
+            self.progress_text = self.progress.text()
 
     def _size_to_image(self):
         screen = QtGui.QGuiApplication.screenAt(QtGui.QCursor.pos()) or QtGui.QGuiApplication.primaryScreen()
+        assert screen is not None
         avail = screen.availableGeometry()
         dpr = screen.devicePixelRatio()
         # 1:1 device pixels unless that doesn't fit.
@@ -575,12 +609,12 @@ class ResultWindow(QtWidgets.QWidget):
 
     def contextMenuEvent(self, e):
         m = QtWidgets.QMenu(self)
-        m.addAction("Copy\tCtrl+C", self._copy_selection).setEnabled(bool(self._selected()))
-        m.addAction("Select all\tCtrl+A", self._select_all).setEnabled(bool(self.layer.lines))
+        _add(m, "Copy\tCtrl+C", self._copy_selection).setEnabled(bool(self._selected()))
+        _add(m, "Select all\tCtrl+A", self._select_all).setEnabled(bool(self.layer.lines))
         m.addSeparator()
         m.addAction("Copy image", lambda: app().clipboard().setImage(self._current()))
         m.addAction("Save as…", self._save)
-        a = m.addAction("Show original\tSpace", self._toggle)
+        a = _add(m, "Show original\tSpace", self._toggle)
         a.setCheckable(True)
         a.setChecked(self.show_original)
         a.setEnabled(self.translated is not None)
@@ -605,9 +639,9 @@ class ResultWindow(QtWidgets.QWidget):
 class Windows(QtCore.QObject):
     """Result windows, opened and updated on the GUI thread whichever thread asks."""
 
-    _open = QtCore.pyqtSignal(int, object, str, object, object)
-    _done = QtCore.pyqtSignal(int, object)
-    _failed = QtCore.pyqtSignal(int, str)
+    _open = QtCore.pyqtSignal(int, object, str, object, object)  # ty: ignore[missing-argument]
+    _done = QtCore.pyqtSignal(int, object)  # ty: ignore[missing-argument]
+    _failed = QtCore.pyqtSignal(int, str)  # ty: ignore[missing-argument]
 
     def __init__(self, progress_secs=0.5):
         super().__init__()
@@ -669,7 +703,8 @@ class _SizeItem(QtWidgets.QTreeWidgetItem):
         tree = self.treeWidget()
         a, b = self.data(0, self.ORDER), other.data(0, self.ORDER)
         if a is not None and b is not None:
-            ascending = tree is None or tree.header().sortIndicatorOrder() == Qt.SortOrder.AscendingOrder
+            header = tree.header() if tree else None
+            ascending = header is None or header.sortIndicatorOrder() == Qt.SortOrder.AscendingOrder
             return a < b if ascending else a > b
         col = tree.sortColumn() if tree else 0
         a, b = self.data(col, Qt.ItemDataRole.UserRole), other.data(col, Qt.ItemDataRole.UserRole)
@@ -722,7 +757,7 @@ class ModelsWindow(QtWidgets.QWidget):
     SLACK = 28
 
     def __init__(self):
-        super().__init__(None, Qt.WindowType.Window)
+        super().__init__(flags=Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("sublay: models")
         self.resize(720, 540)
@@ -733,9 +768,11 @@ class ModelsWindow(QtWidgets.QWidget):
         self.tree.setAlternatingRowColors(True)
         self.tree.setItemDelegate(_Roomy(self.tree))
         self.tree.setHeaderLabels(self.COLUMNS)
-        self.tree.headerItem().setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        header, header_item = self.tree.header(), self.tree.headerItem()
+        assert header is not None and header_item is not None
+        header_item.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.arrows = _ArrowsBySize(QtWidgets.QStyleFactory.create(app().style().name()))
-        self.tree.header().setStyle(self.arrows)
+        header.setStyle(self.arrows)
         self.tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setSortingEnabled(True)
         self.tree.itemSelectionChanged.connect(self._selected)
@@ -904,25 +941,28 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.pulse_frames = {}
         self.pulse_look = "off"
         self.pulse_i = 0
-        self.pulse = QtCore.QTimer(self, interval=120, timeout=self._pulse)
+        self.pulse = QtCore.QTimer(self)
+        self.pulse.setInterval(120)
+        self.pulse.timeout.connect(self._pulse)
         self.models_window = None
         m = QtWidgets.QMenu()
-        self.clip = m.addAction("Translate clipboard image", self._clipboard)
-        self.region = m.addAction("Translate region…", lambda: QtCore.QTimer.singleShot(300, self._region))
+        self.clip = _add(m, "Translate clipboard image", self._clipboard)
+        self.region = _add(m, "Translate region…", lambda: QtCore.QTimer.singleShot(300, self._region))
         m.addSeparator()
-        self.active_action = m.addAction("Active")
+        self.active_action = _add(m, "Active")
         self.active_action.setCheckable(True)
         self.active_action.triggered.connect(lambda on: self._load_last() if on else svc.set_home(None))
-        self.pause_action = m.addAction("Pause listening", svc.toggle_pause)
+        self.pause_action = _add(m, "Pause listening", svc.toggle_pause)
         self.pause_action.setCheckable(True)
-        self.reset_action = m.addAction("Reset listening", svc.reset)
+        self.reset_action = _add(m, "Reset listening", svc.reset)
         self.profiles = m.addMenu("Profile")
         group = QtGui.QActionGroup(self.profiles)
         self.profile_actions = {}
         for name in ["", *config.profiles(), None]:
             if name is None:
                 self.profiles.addSeparator()
-            a = self.profiles.addAction(
+            a = _add(
+                self.profiles,
                 "Disable" if name is None else "Default" if name == "" else name,
                 lambda name=name: svc.set_home(name, paused=True),
             )
@@ -938,12 +978,12 @@ class Tray(QtWidgets.QSystemTrayIcon):
         settings.addAction("Open profiles folder", lambda: self._open(config.USER / "profiles"))
         settings.addAction("Open log folder", lambda: self._open(config.STATE))
         settings.addSeparator()
-        self.desktop_action = settings.addAction("Show in application menu")
+        self.desktop_action = _add(settings, "Show in application menu")
         self.desktop_action.setCheckable(True)
         self.desktop_action.triggered.connect(
             lambda on: self._setting(lambda: desktop.install() if on else desktop.uninstall(), "application menu")
         )
-        self.autostart_action = settings.addAction("Start on login")
+        self.autostart_action = _add(settings, "Start on login")
         self.autostart_action.setCheckable(True)
         self.autostart_action.triggered.connect(
             lambda on: self._setting(lambda: desktop.autostart(on), "start on login")
@@ -1028,7 +1068,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
         menu.addSeparator()
         self.toggles = {}
         for key, label in _TOGGLES.items():
-            a = self.toggles[key] = menu.addAction(label)
+            a = self.toggles[key] = _add(menu, label)
             a.setCheckable(True)
             a.triggered.connect(lambda on, key=key: self.svc.set_option(key, on))
         menu.addSeparator()
@@ -1039,7 +1079,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
             lambda: self._fill_models(self.translator_menu, "translator", "translators")
         )
         menu.addSeparator()
-        self.reset_options_action = menu.addAction("Reset to profile's defaults", self.svc.reset_options)
+        self.reset_options_action = _add(menu, "Reset to profile's defaults", self.svc.reset_options)
         menu.aboutToShow.connect(self._refresh_options)
 
     def _refresh_options(self):
@@ -1079,7 +1119,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
             value, label = c
             if value in notes:
                 label += f" ({notes[value]})"
-            a = menu.addAction(label, lambda value=value: self.svc.set_option(key, value))
+            a = _add(menu, label, lambda value=value: self.svc.set_option(key, value))
             a.setCheckable(True)
             a.setChecked(value == current)
             group.addAction(a)

@@ -635,6 +635,7 @@ def _ink_mask(rgb, inside, size):
 
 
 _lama_lock = threading.Lock()
+_lama_session = None
 LAMA_SIZE = 512
 # Boxes at least this many pixels across their text go to LaMa (with inpaint = "auto").
 LAMA_MIN_TEXT = 64
@@ -662,12 +663,13 @@ def _lama(cfg):
             raise
         log(f"{e.code}; erasing without LaMa")
         return None
+    global _lama_session
     with _lama_lock:
-        if getattr(_lama, "session", None) is None:
+        if _lama_session is None:
             import onnxruntime as ort
 
-            _lama.session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
-    return _lama.session
+            _lama_session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    return _lama_session
 
 
 def _tiles(x, y, w, h, W, H):
@@ -770,13 +772,17 @@ def _inpaint(rgba, hard, x, y, w, h):
     win[mask > 0] = filled[mask > 0]
 
 
+_qt_app = None
+
+
 def ensure_qt():
     """Fonts need a QGuiApplication; without one (standalone, no window) an offscreen one."""
+    global _qt_app
     if QtGui.QGuiApplication.instance() is None:
         import os
 
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
-        ensure_qt.app = QtGui.QGuiApplication([])
+        _qt_app = QtGui.QGuiApplication([])
 
 
 def _layout(font, text, w, flags):
