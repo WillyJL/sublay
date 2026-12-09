@@ -8,5 +8,13 @@
     "TOML": {
       "format_on_save": "off"
     }
+  },
+  "lsp": {
+    "ty": {
+      "binary": { "path": "uv", "arguments": ["run", "ty", "server"] }
+    },
+    "ruff": {
+      "binary": { "path": "uv", "arguments": ["run", "ruff", "server"] }
+    }
   }
 }
