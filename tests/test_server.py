@@ -4,6 +4,7 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 
 import pytest
 
@@ -12,10 +13,10 @@ from sublay import config, core, image
 
 @pytest.fixture
 def server():
-    state = {"ready_at": time.monotonic() + 0.6, "seen": []}
+    state: dict[str, Any] = {"ready_at": time.monotonic() + 0.6, "seen": []}
 
     class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *a):
+        def log_message(self, format, *args):
             pass
 
         def do_GET(self):

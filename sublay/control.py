@@ -36,9 +36,21 @@ class Unavailable(Exception):
     """Translation can't be done right now (nothing loaded, or translation off): a 503."""
 
 
+class _Server(ThreadingHTTPServer):
+    """Holds serve()'s callbacks for the handlers."""
+
+    daemon_threads = True
+
+    def __init__(self, address, cfg, translate, show, status, submit, drop):
+        super().__init__(address, _Handler)
+        self.translate, self.show, self.status, self.submit, self.drop = translate, show, status, submit, drop
+        self.progress_secs = cfg["image"]["progress_secs"]
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "sublay"
     protocol_version = "HTTP/1.1"
+    server: _Server  # ty: ignore[incompatible-mutable-override]
 
     def _reply(self, code, obj):
         body = json.dumps(obj).encode()
@@ -208,8 +220,8 @@ class _Handler(BaseHTTPRequestHandler):
         # No CORS: the extension's host permission makes it unnecessary, and web pages get nothing.
         self._reply(405, {"error": "method not allowed"})
 
-    def log_message(self, fmt, *args):
-        dlog("http:", fmt % args)
+    def log_message(self, format, *args):
+        dlog("http:", format % args)
 
 
 def _result(res):
@@ -240,13 +252,10 @@ def serve(cfg, translate, show, status, submit=None, drop=None):
     server, or None if the port is taken."""
     port = cfg["live"]["port"]
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+        srv = _Server(("127.0.0.1", port), cfg, translate, show, status, submit, drop)
     except OSError as e:
         log(f"can't serve on 127.0.0.1:{port}: {e.strerror}")
         return None
-    srv.daemon_threads = True
-    srv.translate, srv.show, srv.status, srv.submit, srv.drop = translate, show, status, submit, drop
-    srv.progress_secs = cfg["image"]["progress_secs"]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     log(f"serving on http://127.0.0.1:{port}")
     return srv

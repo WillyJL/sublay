@@ -1,11 +1,15 @@
 """Result windows' selectable text, and the models window."""
 
+from typing import Any
+
 from PyQt6 import QtCore, QtTest, QtWidgets
 
 from sublay import fetch, gui, image
 
 P = QtCore.QPointF
 Qt = QtCore.Qt
+# PyQt's stubs declare QTest's static functions as methods.
+QTest: Any = QtTest.QTest
 
 BLOCKS = [
     [
@@ -78,24 +82,24 @@ def test_result_window_selects_like_text(qapp):
     w.translated = original.copy()
     w._relayer()
     assert [l.text for l in w.layer.lines] == ["Bonjour", "縦書き"]
-    QtTest.QTest.mousePress(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(2, 5))
-    QtTest.QTest.mouseMove(w, QtCore.QPoint(195, 99))
-    QtTest.QTest.mouseRelease(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(195, 99))
+    QTest.mousePress(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(2, 5))
+    QTest.mouseMove(w, QtCore.QPoint(195, 99))
+    QTest.mouseRelease(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(195, 99))
     assert w._selected() == "Bonjour\n縦書き"
     # A click deselects, and doesn't toggle the original.
-    QtTest.QTest.mouseClick(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(150, 60))
+    QTest.mouseClick(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(150, 60))
     assert not w.show_original and w.anchor is None
-    QtTest.QTest.keyClick(w, Qt.Key.Key_Space)
+    QTest.keyClick(w, Qt.Key.Key_Space)
     assert w.show_original
     assert [l.text for l in w.layer.lines] == ["hello world ", "again", "縦書き"]
     # Double-click a word (Qt sends press, release, double click, release), then drag on by
     # whole words before letting go.
     at = QtCore.QPoint(80, 5)
-    QtTest.QTest.mouseClick(w, Qt.MouseButton.LeftButton, pos=at)
-    QtTest.QTest.mouseDClick(w, Qt.MouseButton.LeftButton, pos=at)
+    QTest.mouseClick(w, Qt.MouseButton.LeftButton, pos=at)
+    QTest.mouseDClick(w, Qt.MouseButton.LeftButton, pos=at)
     assert w._selected() == "world"
-    QtTest.QTest.mouseMove(w, QtCore.QPoint(20, 17))
-    QtTest.QTest.mouseRelease(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(20, 17))
+    QTest.mouseMove(w, QtCore.QPoint(20, 17))
+    QTest.mouseRelease(w, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(20, 17))
     assert w._selected() == "world again"
     w.close()
 
@@ -118,17 +122,17 @@ def test_models_window(qapp, monkeypatch):
     (fetch.MODELS / "mystery.bin").write_bytes(b"x" * 5000)
     w = gui.ModelsWindow()
 
+    def item(i, j=None):
+        it = w.tree.topLevelItem(i)
+        if it is not None and j is not None:
+            it = it.child(j)
+        assert it is not None
+        return it
+
     def sections():
-        tree = w.tree
         return [
-            (
-                tree.topLevelItem(i).text(0),
-                [
-                    [tree.topLevelItem(i).child(j).text(c) for c in range(3)]
-                    for j in range(tree.topLevelItem(i).childCount())
-                ],
-            )
-            for i in range(tree.topLevelItemCount())
+            (item(i).text(0), [[item(i, j).text(c) for c in range(3)] for j in range(item(i).childCount())])
+            for i in range(w.tree.topLevelItemCount())
         ]
 
     got = sections()
@@ -143,9 +147,9 @@ def test_models_window(qapp, monkeypatch):
     # Sections keep their order whichever way a column sorts.
     w.tree.sortItems(0, Qt.SortOrder.DescendingOrder)
     assert [name for name, _ in sections()] == [name for name, _ in got]
-    w.tree.topLevelItem(0).setSelected(True)
+    item(0).setSelected(True)
     assert not w.delete.isEnabled()
-    w.tree.topLevelItem(1).child(0).setSelected(True)
+    item(1, 0).setSelected(True)
     assert w.delete.isEnabled()
     asked = []
     monkeypatch.setattr(
@@ -178,7 +182,7 @@ def test_model_menu_notes_missing_models(qapp, monkeypatch):
         "stt_models": ["qwen3asr", "whisper"],
         "missing": {"stt": ["whisper"]},
     }
-    tray = SimpleNamespace(svc=SimpleNamespace(options=lambda: opts))
+    tray: Any = SimpleNamespace(svc=SimpleNamespace(options=lambda: opts))
     tray._fill_choices = lambda *a: gui.Tray._fill_choices(tray, *a)
     menu = QtWidgets.QMenu()
     gui.Tray._fill_models(tray, menu, "stt", "stt_models")
