@@ -79,12 +79,12 @@ class Block:
     translation: str = ""
     # Set on paragraphs split out of a left-aligned column: drawn left-aligned, at the column's
     # line height, so its lines keep their indent and size whatever their ascenders/descenders.
-    column_size: float = None
+    column_size: float | None = None
     # Furigana on the block's text: erased with it, never translated.
     ruby: list = field(default_factory=list)
     # Filled in when erasing.
-    ink: tuple = None
-    bg: tuple = None
+    ink: tuple | None = None
+    bg: tuple | None = None
     # Filled in when drawing: the translation's lines as drawn, see lines().
     drawn: list = field(default_factory=list)
 
@@ -181,7 +181,7 @@ class Result:
     # font's pixel size too)}.
     blocks: list = field(default_factory=list)
     # The font the translations are drawn in: {family, weight}, as CSS takes them.
-    font: dict = None
+    font: dict | None = None
 
 
 def _rot(x, y, deg):
@@ -976,14 +976,8 @@ def draw(cfg, img, blocks, others):
         place = QtGui.QTransform().translate(cx, cy).rotate(bl.angle + turn).translate(-w / 2, -h / 2)
         bl.drawn = []
         for text, r in _wrapped(f, bl.translation, w, h, flags):
-            corners = (r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft())
-            bl.drawn.append(
-                {
-                    "quad": [[round(c.x(), 1), round(c.y(), 1)] for c in map(place.map, corners)],
-                    "text": text,
-                    "size": px,
-                }
-            )
+            corners = [place.map(c) for c in (r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft())]
+            bl.drawn.append({"quad": [[round(c.x(), 1), round(c.y(), 1)] for c in corners], "text": text, "size": px})
     p.end()
 
 

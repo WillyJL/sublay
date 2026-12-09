@@ -42,6 +42,7 @@ class Overlay(QtWidgets.QWidget):
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
         screens = QtGui.QGuiApplication.screens()
         screen = screens[o["screen"]] if 0 <= o["screen"] < len(screens) else QtGui.QGuiApplication.primaryScreen()
+        assert screen is not None
         self.screen_geo = screen.geometry()
         self.setFixedWidth(int(self.screen_geo.width() * o["width"]))
         self.lay = lay = QtWidgets.QVBoxLayout(self)
@@ -84,7 +85,7 @@ class Overlay(QtWidgets.QWidget):
         self.status_timer = QtCore.QTimer(self)
         self.status_timer.setSingleShot(True)
         self.status_timer.timeout.connect(lambda: self.status(""))
-        self.render()
+        self.redraw()
 
     def set_paused(self, paused):
         """Lines from before the pause (and any still finishing during it) are not shown again."""
@@ -97,14 +98,14 @@ class Overlay(QtWidgets.QWidget):
         if self.paused:
             self.hide()
         else:
-            self.render()
+            self.redraw()
 
     def status(self, text, secs=0):
         """Show text in the newest translation row until secs pass or the first line arrives."""
         self.status_text = text
         if secs:
             self.status_timer.start(int(secs * 1000))
-        self.render()
+        self.redraw()
 
     def _align(self, lbl, side):
         """Split channels: left speaker's lines hug the left edge, right speaker's the right."""
@@ -131,7 +132,7 @@ class Overlay(QtWidgets.QWidget):
         ).height()
         lbl.setFixedHeight(text_h + 8)
 
-    def render(self):
+    def redraw(self):
         shown = [v for v in self.lines.values() if v["src"]]
         draft = shown[-1] if shown and shown[-1]["draft"] else None
         visible = [v for v in shown if not v["draft"]][-len(self.rows) :]
@@ -202,17 +203,17 @@ class Overlay(QtWidgets.QWidget):
             v["tr_final"] = False
         v["src"], v["final"] = text, final
         v["draft"] = v["draft"] and draft
-        self.render()
+        self.redraw()
 
     def on_translation(self, uid, text, final):
         v = self.line(uid)
         if v["tr_final"]:
             return
         v["tr"], v["tr_final"] = text, final
-        self.render()
+        self.redraw()
 
     def on_drop(self, uid):
         # Most drops are lines that never showed (silence, ungated, transcribes to nothing);
         # rendering for them would bring back the last lines after hide_after.
         if self.lines.pop(uid, None) is not None:
-            self.render()
+            self.redraw()

@@ -129,11 +129,11 @@ class Service(QtCore.QObject):
         self.bridge.translation.connect(lambda *a: self.overlay and self.overlay.on_translation(*a))
         self.bridge.drop.connect(lambda *a: self.overlay and self.overlay.on_drop(*a))
         self._call.connect(lambda f: f(), Qt.ConnectionType.BlockingQueuedConnection)
-        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.worker = threading.Thread(target=self._loop, daemon=True)
         fetch.listeners.append(self.changed.emit)
 
     def start(self):
-        self.thread.start()
+        self.worker.start()
 
     # GUI side
 
@@ -283,6 +283,7 @@ class Service(QtCore.QObject):
             return "loading a profile" if self.state == "loading" else "no profile loaded"
         if self._foreign() or (self.job is not None and self.job.profile != self.home.profile):
             return "busy with a video job on another profile"
+        assert self.engine is not None
         if not self.engine.server:
             return "translation is disabled in this profile"
         return None
@@ -309,6 +310,7 @@ class Service(QtCore.QObject):
         if self.state != "on":
             return False
         home = self._home_config()
+        assert self.engine is not None
         return home is None or core.engine_key(home) != self.engine.key
 
     def quit(self):
@@ -335,6 +337,7 @@ class Service(QtCore.QObject):
             if why := self._unavailable():
                 raise control.Unavailable(why)
             # The user's profile, not a job's: the models are the same, other settings may not be.
+            assert self.engine is not None and self.engine.server is not None
             cfg, endpoint = self._home_config(), self.engine.server.endpoint
             if inpaint:
                 cfg = {**cfg, "image": {**cfg["image"], "inpaint": inpaint}}
@@ -447,7 +450,7 @@ class Service(QtCore.QObject):
         self._gui(lambda: self._make_overlay(cfg))
         if home.paused:
             pipeline.pause(True)
-            self._gui(lambda: self.overlay.set_paused(True))
+            self._gui(lambda: self.overlay and self.overlay.set_paused(True))
         with self.cv:
             self.live, self.live_ident, self.live_paused = pipeline, home.ident(), home.paused
             self.live_audio = home.ident(overlay=False)
