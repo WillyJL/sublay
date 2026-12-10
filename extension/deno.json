@@ -2,5 +2,10 @@
   "fmt": {
     "lineWidth": 120,
     "exclude": ["**/*.html", "**/*.svg"]
+  },
+  "lint": {
+    "rules": {
+      "exclude": ["no-empty", "no-inner-declarations", "require-await"]
+    }
   }
 }

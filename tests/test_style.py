@@ -1,6 +1,6 @@
 """The code is formatted as `uv run ruff format` leaves it, and passes `uv run ruff check` and
 `uv run ty check` (configured in pyproject.toml). The browser extensions' is formatted as `uv run
-deno fmt` leaves it (configured in extension/deno.json)."""
+deno fmt` leaves it, and passes `uv run deno lint` (configured in extension/deno.json)."""
 
 import os
 import subprocess
@@ -35,13 +35,19 @@ def test_typed():
     assert r.returncode == 0, f"`uv run ty check` finds:\n{r.stdout}{r.stderr}"
 
 
+def deno(tmp_path, *args):
+    env = {**os.environ, "DENO_DIR": str(tmp_path), "DENO_NO_UPDATE_CHECK": "1", "NO_COLOR": "1"}
+    cmd = [find_deno_bin(), *args, "--config", "extension/deno.json", "extension"]
+    return subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
+
+
 def test_extensions_formatted(tmp_path):
-    r = subprocess.run(
-        [find_deno_bin(), "fmt", "--check", "--config", "extension/deno.json", "extension"],
-        cwd=ROOT,
-        env={**os.environ, "DENO_DIR": str(tmp_path), "DENO_NO_UPDATE_CHECK": "1", "NO_COLOR": "1"},
-        capture_output=True,
-        text=True,
-    )
+    r = deno(tmp_path, "fmt", "--check")
     fix = "uv run deno fmt --config extension/deno.json extension"
     assert r.returncode == 0, f"run `{fix}` to fix:\n{r.stdout}{r.stderr}"
+
+
+def test_extensions_linted(tmp_path):
+    r = deno(tmp_path, "lint", "--compact")
+    fix = "uv run deno lint --fix --config extension/deno.json extension"
+    assert r.returncode == 0, f"`{fix}` fixes some of these:\n{r.stdout}{r.stderr}"

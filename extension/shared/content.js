@@ -32,7 +32,7 @@ if (!globalThis.sublayLoaded) {
     const e = entries.get(img);
     if (!e) return;
     e.anim?.cancel();
-    unpin(img, e);
+    unpin(e);
     unlayer(e);
     keys.delete(e.key);
     entries.delete(img);
@@ -203,7 +203,7 @@ if (!globalThis.sublayLoaded) {
     track(img, e.note, true);
   }
 
-  function unpin(img, e) {
+  function unpin(e) {
     e.note?.remove();
     e.note = null;
   }
@@ -268,7 +268,7 @@ if (!globalThis.sublayLoaded) {
 
   function show(img, e, translated) {
     e.state = translated ? "translated" : "original";
-    unpin(img, e);
+    unpin(e);
     if (translated) swap(img, e, e.url);
     else {
       restore(img, e.saved);
@@ -401,7 +401,7 @@ if (!globalThis.sublayLoaded) {
 
     if (msg.type === "done") {
       e.anim.cancel();
-      unpin(img, e);
+      unpin(e);
       const texts = msg.blocks.map((b) => b.translation).filter(Boolean);
       if (!texts.length) {
         forget(img);

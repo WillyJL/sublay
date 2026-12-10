@@ -21,6 +21,11 @@
     "cwd": "$ZED_WORKTREE_ROOT"
   },
   {
+    "label": "sublay: deno lint --fix (extensions)",
+    "command": "uv run deno lint --fix --config extension/deno.json extension",
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
     "label": "sublay: deno fmt (extensions)",
     "command": "uv run deno fmt --config extension/deno.json extension",
     "cwd": "$ZED_WORKTREE_ROOT"

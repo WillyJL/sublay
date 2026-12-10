@@ -10,8 +10,9 @@ globalThis.browser ??= chrome;
 const platform = {
   // Injected along with the stylesheet into the frame of an image to translate.
   scripts: [],
-  // Called before fetching an image; returns a function to call after.
-  prepareFetch: async (src, info) => async () => {},
+  // Called with an image's URL and the menu click's info before fetching it; returns a function to
+  // call after.
+  prepareFetch: async () => async () => {},
 };
 
 const DEFAULT_PORT = 8738;
