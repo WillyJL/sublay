@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "sublay",
+  "version": "0.1.0",
+  "description": "Translate the text in an image with a running sublay (sublay --live).",
+  "minimum_chrome_version": "120",
+  "permissions": ["contextMenus", "declarativeNetRequestWithHostAccess", "scripting", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["target.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    }
+  ],
+  "options_ui": {
+    "page": "options.html"
+  },
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  }
+}

@@ -216,3 +216,6 @@ Firefox → Load Temporary Add-on… and pick `extension/firefox/manifest.json`.
 then set `xpinstall.signatures.required` to `false` in `about:config` (Developer Edition and
 Nightly allow this; release Firefox doesn't) and install `sublay.xpi` from `about:addons` → ⚙ →
 Install Add-on From File…
+
+`extension/chrome/` is the same for Chrome and browsers based on it, 120 or later: open
+`chrome://extensions`, turn on Developer mode, then Load unpacked and pick that folder.
