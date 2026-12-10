@@ -86,7 +86,8 @@ async function translateInPage(info, tab) {
     const start = await send({ type: "start", ...clicked(info) });
     if (!start) return;
     try {
-      const data = (await fetchImage(start.src, info)) || (await fromDataUrl(await send({ type: "read", key: start.key })));
+      const data = (await fetchImage(start.src, info)) ||
+        (await fromDataUrl(await send({ type: "read", key: start.key })));
       const progress = (text) => send({ type: "progress", key: start.key, text }).catch(() => {});
       await send({ type: "done", key: start.key, ...(await translate(data, progress)) });
     } catch (e) {
@@ -109,13 +110,16 @@ async function translateInWindow(info, tab) {
     return;
   }
   try {
-    const data = (await fetchImage(info.srcUrl, info)) || (await fromDataUrl(await send({ type: "data", ...clicked(info) })));
+    const data = (await fetchImage(info.srcUrl, info)) ||
+      (await fromDataUrl(await send({ type: "data", ...clicked(info) })));
     const p = await port();
     const title = encodeURIComponent(imageName(info.srcUrl) || tab.title || "image");
     let r;
     try {
       r = await fetch(`http://127.0.0.1:${p}/image/show?title=${title}`, {
-        method: "POST", body: data, headers: { "Content-Type": "application/octet-stream" },
+        method: "POST",
+        body: data,
+        headers: { "Content-Type": "application/octet-stream" },
       });
     } catch {
       throw new Error(`sublay isn't running in live mode on port ${p}`);
@@ -163,7 +167,9 @@ async function translate(data, onProgress) {
   let r;
   try {
     r = await fetch(`http://127.0.0.1:${p}/image/translate?progress=1`, {
-      method: "POST", body: data, headers: { "Content-Type": "application/octet-stream" },
+      method: "POST",
+      body: data,
+      headers: { "Content-Type": "application/octet-stream" },
     });
   } catch {
     throw new Error(`sublay isn't running in live mode on port ${p}`);

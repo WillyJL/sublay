@@ -1,0 +1,6 @@
+{
+  "fmt": {
+    "lineWidth": 120,
+    "exclude": ["**/*.html", "**/*.svg"]
+  }
+}

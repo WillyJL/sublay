@@ -5,6 +5,24 @@
       "formatter": { "language_server": { "name": "ruff" } },
       "format_on_save": "on"
     },
+    "JavaScript": {
+      "formatter": {
+        "external": {
+          "command": "uv",
+          "arguments": ["run", "deno", "fmt", "--config", "extension/deno.json", "--ext", "js", "-"]
+        }
+      },
+      "format_on_save": "on"
+    },
+    "CSS": {
+      "formatter": {
+        "external": {
+          "command": "uv",
+          "arguments": ["run", "deno", "fmt", "--config", "extension/deno.json", "--ext", "css", "-"]
+        }
+      },
+      "format_on_save": "on"
+    },
     "TOML": {
       "format_on_save": "off"
     }

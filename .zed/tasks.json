@@ -21,6 +21,11 @@
     "cwd": "$ZED_WORKTREE_ROOT"
   },
   {
+    "label": "sublay: deno fmt (extensions)",
+    "command": "uv run deno fmt --config extension/deno.json extension",
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
     "label": "sublay: install as a uv tool (editable, reinstall)",
     "command": "uv tool install --reinstall --editable .",
     "cwd": "$ZED_WORKTREE_ROOT"

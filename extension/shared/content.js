@@ -42,6 +42,7 @@ if (!globalThis.sublayLoaded) {
     for (const [k, v] of Object.entries(style)) el.style.setProperty(k, v, "important");
   };
 
+  // deno-fmt-ignore
   const BOX = {
     position: "absolute", left: "0", top: "0", width: "0", height: "0", margin: "0", padding: "0",
     border: "0", display: "block", overflow: "visible", "pointer-events": "none", "transform-origin": "0 0",
@@ -55,7 +56,8 @@ if (!globalThis.sublayLoaded) {
     unlayer(e);
     const translated = e.state === "translated";
     const lines = e.blocks.flatMap((b, i) =>
-      ((translated && b.translation ? b.drawn : b.lines) || []).map((l) => ({ ...l, block: i })));
+      ((translated && b.translation ? b.drawn : b.lines) || []).map((l) => ({ ...l, block: i }))
+    );
     if (!lines.length) return;
     const outer = document.createElement("sublay-layer");
     const inner = document.createElement("sublay-text");
@@ -78,6 +80,7 @@ if (!globalThis.sublayLoaded) {
       line.dataset.block = block;
       const b = e.blocks[block];
       if (b.translation) line.title = `${b.source}\n\n${b.translation}`;
+      // deno-fmt-ignore
       setStyle(line, {
         position: "absolute", left: `${q0[0]}px`, top: `${q0[1]}px`, margin: "0", padding: "0", border: "0",
         display: "block", width: "auto", height: `${h}px`, "max-width": "none", background: "none",
@@ -115,7 +118,12 @@ if (!globalThis.sublayLoaded) {
   function stickLayer(outer, L) {
     const { img, e, inner } = L;
     const r = img.getBoundingClientRect();
-    let [x0, y0, x1, y1] = [Math.max(r.left, 0), Math.max(r.top, 0), Math.min(r.right, innerWidth), Math.min(r.bottom, innerHeight)];
+    let [x0, y0, x1, y1] = [
+      Math.max(r.left, 0),
+      Math.max(r.top, 0),
+      Math.min(r.right, innerWidth),
+      Math.min(r.bottom, innerHeight),
+    ];
     for (const a of L.clips) {
       const c = a.getBoundingClientRect();
       [x0, y0, x1, y1] = [Math.max(x0, c.left), Math.max(y0, c.top), Math.min(x1, c.right), Math.min(y1, c.bottom)];
@@ -165,6 +173,7 @@ if (!globalThis.sublayLoaded) {
   // A message box at the image's top left, styled through the CSSOM so page CSP can't block it.
   function note(img, text, t = document.createElement("div")) {
     t.textContent = `sublay: ${text}`;
+    // deno-fmt-ignore
     setStyle(t, {
       position: "fixed", "z-index": "2147483647", "max-width": "360px", padding: "6px 10px",
       background: "rgba(0, 0, 0, 0.85)", color: "#fff", font: "13px/1.4 sans-serif",
@@ -229,7 +238,8 @@ if (!globalThis.sublayLoaded) {
   // The attributes that decide what an <img> shows; a <picture>'s sources override its own.
   function save(img) {
     const sources = img.parentElement instanceof HTMLPictureElement
-      ? [...img.parentElement.querySelectorAll(":scope > source")] : [];
+      ? [...img.parentElement.querySelectorAll(":scope > source")]
+      : [];
     return {
       src: img.getAttribute("src"),
       srcset: img.getAttribute("srcset"),
@@ -238,8 +248,7 @@ if (!globalThis.sublayLoaded) {
     };
   }
 
-  const setAttr = (el, name, value) =>
-    value === null ? el.removeAttribute(name) : el.setAttribute(name, value);
+  const setAttr = (el, name, value) => value === null ? el.removeAttribute(name) : el.setAttribute(name, value);
 
   function restore(img, saved) {
     setAttr(img, "src", saved.src);
@@ -351,8 +360,12 @@ if (!globalThis.sublayLoaded) {
       }
       const key = String(++next);
       const src = img.currentSrc || img.src;
-      const anim = img.animate([{ opacity: 0.5 }, { opacity: 0.25 }],
-        { duration: 700, direction: "alternate", iterations: Infinity, easing: "ease-in-out" });
+      const anim = img.animate([{ opacity: 0.5 }, { opacity: 0.25 }], {
+        duration: 700,
+        direction: "alternate",
+        iterations: Infinity,
+        easing: "ease-in-out",
+      });
       entries.set(img, { key, src, state: "busy", anim });
       keys.set(key, img);
       return { key, src };
