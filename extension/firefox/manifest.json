@@ -12,10 +12,10 @@
   "permissions": ["menus", "scripting", "storage"],
   "host_permissions": ["<all_urls>"],
   "background": {
-    "scripts": ["background.js"]
+    "scripts": ["shared/background.js", "background.js"]
   },
   "options_ui": {
-    "page": "options.html"
+    "page": "shared/options.html"
   },
   "icons": {
     "48": "icon.svg",

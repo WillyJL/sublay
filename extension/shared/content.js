@@ -22,29 +22,11 @@ if (!globalThis.sublayLoaded) {
     return (layer && layers.get(layer)?.img) || null;
   };
 
-  // The right-clicked image (see target.js), or the one showing src in a page from before the
-  // extension was installed.
-  const target = (src) =>
-    imageOf(globalThis.sublayTarget) ||
-    (src && [...document.images].find((img) => (img.currentSrc || img.src) === src)) || null;
+  // The right-clicked image, see each extension's target.js.
+  const target = (msg) => imageOf(globalThis.sublayTarget(msg));
 
-  // The state of the image under the mouse, for the menu's titles (see setMenus in background.js).
-  const hovered = () => imageOf([...document.querySelectorAll(":hover")].at(-1));
-  let reported = "none";
-  function report(img) {
-    const state = entries.get(img)?.state || "none";
-    if (state === reported) return;
-    reported = state;
-    // Throws, rather than rejecting, once the extension was reloaded or removed.
-    try {
-      chrome.runtime.sendMessage({ type: "hover", state }).catch(() => {});
-    } catch {}
-  }
-
-  addEventListener("pointerover", (ev) => report(imageOf(ev.composedPath()[0])), true);
-  document.documentElement.addEventListener("pointerleave", () => report(null));
-  addEventListener("pagehide", () => report(null));
-  document.addEventListener("visibilitychange", () => report(document.hidden ? null : hovered()));
+  // For Chrome's hover.js too.
+  globalThis.sublayState = (el) => entries.get(imageOf(el))?.state || "none";
 
   const forget = (img) => {
     const e = entries.get(img);
@@ -321,12 +303,19 @@ if (!globalThis.sublayLoaded) {
     });
   }
 
-  // As a data: URL, since messages are JSON.
+  // As a data: URL, since messages are JSON in Chrome.
   async function read(img, src) {
-    try {
-      const r = await fetch(src, { credentials: "include" });
-      if (r.ok) return await dataUrl(await r.blob());
-    } catch {}
+    const tries = [() => fetch(src, { credentials: "include" })];
+    // Firefox's fetch as the page.
+    if (typeof content !== "undefined" && typeof content.fetch === "function") {
+      tries.push(() => content.fetch(src, { credentials: "include" }));
+    }
+    for (const get of tries) {
+      try {
+        const r = await get();
+        if (r.ok) return await dataUrl(await r.blob());
+      } catch {}
+    }
     if (img.complete && img.naturalWidth) {
       try {
         const c = document.createElement("canvas");
@@ -347,8 +336,10 @@ if (!globalThis.sublayLoaded) {
   }
 
   async function handle(msg) {
+    if (msg.type === "state") return globalThis.sublayState(globalThis.sublayTarget(msg));
+
     if (msg.type === "start") {
-      const img = target(msg.src);
+      const img = target(msg);
       if (!img) {
         toast(null, "only <img> images can be translated");
         return null;
@@ -368,13 +359,13 @@ if (!globalThis.sublayLoaded) {
     }
 
     if (msg.type === "data") {
-      const img = target(msg.src);
+      const img = target(msg);
       if (!img) throw new Error("only <img> images can be translated");
       return read(img, img.currentSrc || img.src);
     }
 
     if (msg.type === "toast") {
-      toast(target(msg.src), msg.text);
+      toast(target(msg), msg.text);
       return null;
     }
 
@@ -425,9 +416,7 @@ if (!globalThis.sublayLoaded) {
   }
 
   chrome.runtime.onMessage.addListener((msg, _, reply) => {
-    handle(msg)
-      .then((value) => reply({ value }), (e) => reply({ error: e.message }))
-      .finally(() => report(hovered()));
+    handle(msg).then((value) => reply({ value }), (e) => reply({ error: e.message }));
     return true;
   });
 }

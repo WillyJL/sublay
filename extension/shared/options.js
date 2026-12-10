@@ -1,5 +1,7 @@
 "use strict";
 
+globalThis.browser ??= chrome;
+
 const DEFAULT_PORT = 8738;
 const portInput = document.getElementById("port");
 const status = document.getElementById("status");

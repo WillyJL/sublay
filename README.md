@@ -206,16 +206,18 @@ one of its result windows, translating there, like `--image`. It only works whil
 sublay answers). It needs Firefox 128 or later, and access to all websites, to read images and put
 their translations in the page; if that's refused or revoked, its preferences ask for it again.
 
-The add-on isn't signed. To try it until the browser restarts, open `about:debugging` → This
-Firefox → Load Temporary Add-on… and pick `extension/firefox/manifest.json`. To keep it installed, build `sublay.xpi` with
+The add-on isn't signed. Build `sublay.xpi` with
 
 ```sh
-(cd extension/firefox && zip -r ../../sublay.xpi .)
+(cd extension/firefox && zip -FSr ../../sublay.xpi .)
 ```
 
-then set `xpinstall.signatures.required` to `false` in `about:config` (Developer Edition and
-Nightly allow this; release Firefox doesn't) and install `sublay.xpi` from `about:addons` → ⚙ →
-Install Add-on From File…
+To try it until the browser restarts, open `about:debugging` → This Firefox → Load Temporary
+Add-on… and pick `sublay.xpi` (not `manifest.json`: Firefox doesn't follow the link to the code
+shared between browsers in `extension/shared/`, while `zip` does). To keep it installed, set
+`xpinstall.signatures.required` to `false` in `about:config` (Developer Edition and Nightly allow
+this; release Firefox doesn't) and install `sublay.xpi` from `about:addons` → ⚙ → Install Add-on
+From File…
 
 `extension/chrome/` is the same for Chrome and browsers based on it, 120 or later: open
 `chrome://extensions`, turn on Developer mode, then Load unpacked and pick that folder.

@@ -19,7 +19,7 @@
     }
   ],
   "options_ui": {
-    "page": "options.html"
+    "page": "shared/options.html"
   },
   "icons": {
     "16": "icon-16.png",

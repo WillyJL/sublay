@@ -1,5 +1,0 @@
-/* The text laid over translated images is transparent; selecting it only tints its place. */
-sublay-line::selection {
-  color: transparent !important;
-  background: rgba(51, 142, 255, 0.35) !important;
-}
