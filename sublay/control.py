@@ -9,8 +9,8 @@ POST /image/show        image bytes -> opens a result window, over ?x=&y=&w=&h= 
 POST /video/run         a --video job as JSON -> JSON lines: {log} and {progress: [fraction or
                         null when a step ends, text, time left or null]}…, then {done, error}
 
-Errors are JSON {error} with a 4xx/5xx status. Only the CLI (no Origin) and the browser extension
-(moz-extension:// Origin, /status and /image/* only) are let in."""
+Errors are JSON {error} with a 4xx/5xx status. Only the CLI (no Origin) and the browser extensions
+(moz-extension:// or chrome-extension:// Origin, /status and /image/* only) are let in."""
 
 import base64
 import http.client
@@ -30,6 +30,8 @@ from .core import dlog, log
 
 MAX_BODY = 64 << 20
 INPAINT = ("auto", "fill", "lama")
+# What the browser extensions' Origin starts with, in Firefox and Chrome.
+EXTENSIONS = ("moz-extension://", "chrome-extension://")
 
 
 class Unavailable(Exception):
@@ -65,7 +67,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _allowed(self):
-        """Only local callers that aren't web pages: the CLI (no Origin) and the browser extension.
+        """Only local callers that aren't web pages: the CLI (no Origin) and the browser extensions.
         Any site could otherwise post here from the user's browser, and a Host check stops DNS
         rebinding."""
         port = self.server.server_address[1]
@@ -73,7 +75,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply(403, {"error": "bad host"})
             return False
         origin = self.headers.get("Origin")
-        if origin and not origin.startswith("moz-extension://"):
+        if origin and not origin.startswith(EXTENSIONS):
             self._reply(403, {"error": "origin not allowed"})
             return False
         return True
