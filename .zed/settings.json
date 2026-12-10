@@ -6,6 +6,16 @@
       "format_on_save": "on"
     },
     "JavaScript": {
+      "language_servers": [
+        "vtsls",
+        "!typescript-language-server",
+        "!tsgo",
+        "!deno",
+        "!eslint",
+        "!biome",
+        "!oxlint",
+        "..."
+      ],
       "formatter": {
         "external": {
           "command": "uv",
