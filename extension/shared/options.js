@@ -6,16 +6,24 @@ const DEFAULT_PORT = 8738;
 const portInput = document.getElementById("port");
 const status = document.getElementById("status");
 
+// state: "good", "bad" or "".
+function show(text, state) {
+  status.textContent = text;
+  status.className = state;
+}
+
 async function check(port) {
-  status.textContent = "checking…";
+  show("checking…", "");
   try {
     const r = await fetch(`http://127.0.0.1:${port}/status`);
     const body = await r.json();
-    status.textContent = body.translate
-      ? `sublay is running${body.active !== undefined ? ` (${body.active || "Default"})` : ""}`
-      : `sublay is running, but can't translate: ${body.unavailable || "translation is off"}`;
+    if (body.translate) {
+      show(`sublay is running${body.active !== undefined ? ` (${body.active || "Default"})` : ""}`, "good");
+    } else {
+      show(`sublay is running, but can't translate: ${body.unavailable || "translation is off"}`, "bad");
+    }
   } catch {
-    status.textContent = `nothing answers on 127.0.0.1:${port}; is sublay --live running?`;
+    show(`nothing answers on 127.0.0.1:${port}; is sublay --live running?`, "bad");
   }
 }
 
@@ -44,7 +52,7 @@ browser.storage.local.get("port").then(({ port = DEFAULT_PORT }) => {
 document.getElementById("save").addEventListener("click", async () => {
   const port = Number(portInput.value);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    status.textContent = "the port must be a number from 1 to 65535";
+    show("the port must be a number from 1 to 65535", "bad");
     return;
   }
   await browser.storage.local.set({ port });

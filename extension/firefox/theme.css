@@ -1,0 +1,20 @@
+/* As in about:addons, where the options are shown. */
+:root {
+  --font: message-box;
+  --background: light-dark(#ffffff, #23222b);
+  --text: light-dark(#15141a, #fbfbfe);
+  --text-faded: light-dark(#5b5b66, #bfbfc9);
+  --line: light-dark(#e0e0e6, #52525e);
+  --accent: light-dark(#0061e0, #00ddff);
+  --accent-hover: light-dark(#0250bb, #80ebff);
+  --accent-text: light-dark(#fbfbfe, #2b2a33);
+  --input: light-dark(#ffffff, #2b2a33);
+  --input-border: #8f8f9d;
+  --input-radius: 4px;
+  --button-radius: 4px;
+  --button-weight: 600;
+}
+
+body {
+  font-size: 15px;
+}

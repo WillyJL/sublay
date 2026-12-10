@@ -3,7 +3,7 @@
   "name": "sublay",
   "version": "0.1.0",
   "description": "Translate the text in an image with a running sublay (sublay --live).",
-  "minimum_chrome_version": "120",
+  "minimum_chrome_version": "123",
   "permissions": ["contextMenus", "declarativeNetRequestWithHostAccess", "scripting", "storage"],
   "host_permissions": ["<all_urls>"],
   "background": {

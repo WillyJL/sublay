@@ -1,0 +1,103 @@
+/* Colors and shapes are in each extension's theme.css. */
+:root {
+  color-scheme: light dark;
+}
+
+html {
+  background: var(--background);
+  color: var(--text);
+  font: var(--font);
+}
+
+body {
+  margin: 0;
+  padding: 16px;
+  font: inherit;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.row > :first-child {
+  flex: 1;
+  margin-right: 16px;
+}
+
+.row[hidden] {
+  display: none;
+}
+
+small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-faded);
+  font-size: 0.87em;
+}
+
+input,
+button {
+  box-sizing: border-box;
+  min-height: 32px;
+  border: 1px solid transparent;
+  font: inherit;
+}
+
+input {
+  width: 7em;
+  padding: 4px 10px;
+  border-color: var(--input-border);
+  border-radius: var(--input-radius);
+  background: var(--input);
+  color: inherit;
+}
+
+button {
+  padding: 4px 16px;
+  border-radius: var(--button-radius);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: var(--button-weight);
+}
+
+button:hover {
+  background: var(--accent-hover);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+#status {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 12px;
+  color: var(--text-faded);
+}
+
+#status::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+#status.good::before {
+  background: light-dark(#1e8e3e, #81c995);
+}
+
+#status.bad::before {
+  background: light-dark(#d93025, #f28b82);
+}
+
+#access {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}

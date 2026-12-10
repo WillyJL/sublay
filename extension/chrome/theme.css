@@ -1,0 +1,16 @@
+/* As in chrome://extensions, where the options are shown. */
+:root {
+  --font: 13px/20px Roboto, system-ui, sans-serif;
+  --background: light-dark(#ffffff, #1f1f1f);
+  --text: light-dark(#1f1f1f, #e3e3e3);
+  --text-faded: light-dark(#474747, #c7c7c7);
+  --line: light-dark(#d3e3fd, #474747);
+  --accent: light-dark(#0b57d0, #a8c7fa);
+  --accent-hover: light-dark(#1f64d4, #9ab9ec);
+  --accent-text: light-dark(#ffffff, #062e6f);
+  --input: light-dark(#eef1f5, #303030);
+  --input-border: transparent;
+  --input-radius: 8px;
+  --button-radius: 8px;
+  --button-weight: 500;
+}
