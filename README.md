@@ -6,6 +6,30 @@ Fully local.
 
 parec (default sink monitor) → Silero VAD → transcribe.cpp (Vulkan) → llama-server (Vulkan) → PyQt6 overlay (XWayland)
 
+> [!NOTE] 
+> Yes, this app was made almost entirely by AI.
+>
+> I don't believe it to be entirely AI slop: it works, the engineering decisions behind it make sense, and to my knowledge
+> there is no equivalent program. I chose to let AI do most of the work as this field is foreign to me, and I don't care
+> enough about this functionality to spend a year working on it, but I did care enough about it to have an AI do it for me.
+>
+> If it means anything to you: I run this on my own PC daily in background, and it works way better than I'd have imagined.
+
+## Requirements
+
+- Linux, on X11 or Wayland (the overlay and windows go through XWayland there).
+- Python 3.12 or later, and uv or pipx to install sublay.
+- A GPU with a Vulkan driver and ideally 16 GB of VRAM (what sublay targets). \
+  The default models take about 11 GB, so 12 GB of VRAM is a bit tight; profiles can pick smaller
+  models, and `[translate.server] url` can leave the translation to another machine (see below).
+  
+- PulseAudio, or PipeWire with its PulseAudio server (`parec`, `pactl`), for live subtitles of
+  the system audio.
+- FFmpeg (`ffmpeg`, `ffprobe`), for `--video` and `--live-file`.
+- spectacle, grim or gnome-screenshot (or `[image] capture`), for `--image region`, and on Wayland
+  wl-clipboard, for images on the clipboard.
+- For the browser extension, Firefox 140 or Chrome 123, or later.
+
 ## Setup
 
 Nothing is compiled: the Python packages all come as wheels (transcribe.cpp's with its
@@ -13,7 +37,7 @@ Vulkan backend), and the rest is downloaded when first needed into `~/.local/sha
 (under `$XDG_DATA_HOME` if set): the models a profile uses when it loads, the OCR models and
 LaMa on the first image, and llama-server as upstream's prebuilt Vulkan build of a pinned
 llama.cpp release. Progress shows in the console and the tray tooltip. An interrupted
-download resumes the next time it's needed. Needs a Vulkan driver.
+download resumes the next time it's needed.
 
 ```sh
 uv tool install sublay       # or pipx install sublay
@@ -192,8 +216,8 @@ In live mode, the tray menu translates the clipboard image or a region too. Imag
 on a second llama-server slot, so subtitles keep going meanwhile, a little slower.
 
 The first image downloads the OCR models and LaMa (for erasing text from busy backgrounds;
-~200 MB, skipped with `[image] inpaint = "fill"`). Only Japanese is tuned and tested; the `rus` profile
-switches to a Cyrillic recognizer. OCR, erasing and drawing settings are under `[image]`.
+~200 MB, skipped with `[image] inpaint = "fill"`). Different languages have been tuned and tested;
+the `rus` profile switches to a Cyrillic recognizer. OCR, erasing and drawing settings are under `[image]`.
 
 ### Browser extension
 
