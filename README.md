@@ -16,7 +16,7 @@ llama.cpp release. Progress shows in the console and the tray tooltip. An interr
 download resumes the next time it's needed. Needs a Vulkan driver.
 
 ```sh
-uv tool install git+https://github.com/WillyJL/sublay   # or pipx install git+https://…
+uv tool install sublay       # or pipx install sublay
 sublay --fetch               # optional: download what's selected now; `all` or model keys for others
 sublay --install-desktop     # optional: add it to the application menu (--uninstall-desktop removes it)
 sublay --autostart yes       # optional: start live mode with the desktop session
@@ -36,7 +36,7 @@ sublay --completion zsh  > /usr/share/zsh/site-functions/_sublay
 sublay --completion fish > /usr/share/fish/vendor_completions.d/sublay.fish
 ```
 
-From a checkout, `uv run sublay` runs it without installing anything outside `.venv/`, and
+From a checkout of [the repository](https://github.com/WillyJL/sublay), `uv run sublay` runs it without installing anything outside `.venv/`, and
 `uv run pytest` runs the tests (no models, GPU or display needed), including that the code is
 formatted as `uv run ruff format` leaves it and passes `uv run ruff check`.
 
@@ -147,7 +147,8 @@ as-is. Videos under 540 lines are upscaled to 540 first so the subtitles stay le
 Defaults are under `[video]` in `config.toml`.
 
 Everything else (models, VAD timing, overlay look/position) is in
-[`sublay/config.toml`](sublay/config.toml). Profiles in [`sublay/profiles/`](sublay/profiles)
+[`sublay/config.toml`](https://github.com/WillyJL/sublay/blob/HEAD/sublay/config.toml). Profiles in
+[`sublay/profiles/`](https://github.com/WillyJL/sublay/tree/HEAD/sublay/profiles)
 override just the parts that differ. A profile can build on another with a top-level
 `extends = "NAME"`: it's merged over that profile (which can extend another in turn) the same
 way, so tables merge and other values, lists included, replace.
@@ -196,31 +197,27 @@ switches to a Cyrillic recognizer. OCR, erasing and drawing settings are under `
 
 ### Browser extension
 
-`extension/firefox/` is a Firefox add-on: right-click an image → *Translate image* sends it to the
+The extension, for [Firefox](https://addons.mozilla.org/firefox/addon/sublay/) (140 or later) and
+[Chrome](https://chromewebstore.google.com/detail/sublay/ogphpjheplpojgcdligfilhjglddmdnj) and browsers based on it (123 or later): right-click an image → *Translate image* sends it to the
 running live instance and swaps the translation into the page, at the same size. The menu
 then toggles between *Show original image* and *Show translated image* (right-clicking its text
 too); hovering the image shows the translated text. The text on it can be selected and copied
 where it's drawn, as in the window. *Translate image in a window* instead has sublay open the image in
 one of its result windows, translating there, like `--image`. It only works while live mode runs with a profile loaded; it's served on
-`127.0.0.1:8738` (`[live] port`; the add-on's preferences take the same port and show whether
-sublay answers). It needs Firefox 128 or later, and access to all websites, to read images and put
-their translations in the page; if that's refused or revoked, its preferences ask for it again.
+`127.0.0.1:8738` (`[live] port`; its options take the same port and show whether
+sublay answers). It needs access to all websites, to read images and put
+their translations in the page; if that's refused or revoked, its options ask for it again.
 
-The add-on isn't signed. Build `sublay.xpi` with
+To try changes to it, Firefox loads `extension/firefox/` zipped, since it doesn't follow the link
+to the code shared between browsers in `extension/shared/`, while `zip` does:
 
 ```sh
 (cd extension/firefox && zip -FSr ../../sublay.xpi .)
 ```
 
-To try it until the browser restarts, open `about:debugging` → This Firefox → Load Temporary
-Add-on… and pick `sublay.xpi` (not `manifest.json`: Firefox doesn't follow the link to the code
-shared between browsers in `extension/shared/`, while `zip` does). To keep it installed, set
-`xpinstall.signatures.required` to `false` in `about:config` (Developer Edition and Nightly allow
-this; release Firefox doesn't) and install `sublay.xpi` from `about:addons` → ⚙ → Install Add-on
-From File…
-
-`extension/chrome/` is the same for Chrome and browsers based on it, 123 or later: open
-`chrome://extensions`, turn on Developer mode, then Load unpacked and pick that folder.
+then `about:debugging` → This Firefox → Load Temporary Add-on… → `sublay.xpi`, until the browser
+restarts. Chrome loads `extension/chrome/` as it is: `chrome://extensions` → Developer mode → Load
+unpacked.
 
 ## License
 
