@@ -3,10 +3,14 @@
   "name": "sublay",
   "version": "0.1.0",
   "description": "Translate the text in an image with a running sublay (sublay --live).",
+  "homepage_url": "https://github.com/WillyJL/sublay",
   "browser_specific_settings": {
     "gecko": {
-      "id": "sublay@sublay.local",
-      "strict_min_version": "128.0"
+      "id": "sublay@willyjl.dev",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
     }
   },
   "permissions": ["menus", "scripting", "storage"],
