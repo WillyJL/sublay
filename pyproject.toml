@@ -3,6 +3,8 @@ name = "sublay"
 version = "0.1.0"
 description = "Live and offline subtitles and translation of audio, video and images, fully local"
 readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "argcomplete>=3.8.0",
@@ -21,11 +23,11 @@ dependencies = [
 sublay = "sublay.cli:main"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.sdist]
-include = ["sublay", "README.md"]
+include = ["sublay", "README.md", "LICENSE"]
 
 [dependency-groups]
 dev = [

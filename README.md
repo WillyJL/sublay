@@ -221,3 +221,9 @@ From File…
 
 `extension/chrome/` is the same for Chrome and browsers based on it, 123 or later: open
 `chrome://extensions`, turn on Developer mode, then Load unpacked and pick that folder.
+
+## License
+
+sublay is licensed under the [GNU General Public License v3.0 or later](https://github.com/WillyJL/sublay/blob/HEAD/LICENSE).
+The models it downloads aren't part of it and come with their own licenses, on each model's
+page, linked by its `url` in the config.
