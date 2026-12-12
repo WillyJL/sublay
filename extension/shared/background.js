@@ -22,7 +22,7 @@ const MENU_TEXT = "sublay-text";
 const WINDOW = "sublay-window";
 const TITLES = {
   none: "Translate image",
-  busy: "Translating image…",
+  busy: "Translating image...",
   translated: "Show original image",
   original: "Show translated image",
 };

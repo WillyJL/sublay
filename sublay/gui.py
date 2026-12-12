@@ -449,7 +449,7 @@ class ResultWindow(QtWidgets.QWidget):
         self._relayer()
         first = next((b["translation"] for b in res.blocks if b["translation"]), "")
         if first:
-            self.setWindowTitle(f"sublay: {first[:60]}{'…' if len(first) > 60 else ''}")
+            self.setWindowTitle(f"sublay: {first[:60]}{'...' if len(first) > 60 else ''}")
         self.update()
 
     def set_error(self, msg):
@@ -613,7 +613,7 @@ class ResultWindow(QtWidgets.QWidget):
         _add(m, "Select all\tCtrl+A", self._select_all).setEnabled(bool(self.layer.lines))
         m.addSeparator()
         m.addAction("Copy image", lambda: app().clipboard().setImage(self._current()))
-        m.addAction("Save as…", self._save)
+        m.addAction("Save as...", self._save)
         a = _add(m, "Show original\tSpace", self._toggle)
         a.setCheckable(True)
         a.setChecked(self.show_original)
@@ -777,7 +777,7 @@ class ModelsWindow(QtWidgets.QWidget):
         self.tree.setSortingEnabled(True)
         self.tree.itemSelectionChanged.connect(self._selected)
         self.total = QtWidgets.QLabel()
-        self.delete = QtWidgets.QPushButton("Delete…")
+        self.delete = QtWidgets.QPushButton("Delete...")
         self.delete.clicked.connect(self._delete)
         folder = QtWidgets.QPushButton("Open models folder")
         folder.clicked.connect(self._open_folder)
@@ -947,7 +947,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.models_window = None
         m = QtWidgets.QMenu()
         self.clip = _add(m, "Translate clipboard image", self._clipboard)
-        self.region = _add(m, "Translate region…", lambda: QtCore.QTimer.singleShot(300, self._region))
+        self.region = _add(m, "Translate region...", lambda: QtCore.QTimer.singleShot(300, self._region))
         m.addSeparator()
         self.active_action = _add(m, "Active")
         self.active_action.setCheckable(True)
@@ -973,8 +973,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.options_menu = m.addMenu("Options (this session)")
         self._build_options(self.options_menu)
         settings = m.addMenu("Settings (persistent)")
-        settings.addAction("Edit config…", self._edit_config)
-        settings.addAction("Manage models…", self._manage_models)
+        settings.addAction("Edit config...", self._edit_config)
+        settings.addAction("Manage models...", self._manage_models)
         settings.addAction("Open profiles folder", lambda: self._open(config.USER / "profiles"))
         settings.addAction("Open log folder", lambda: self._open(config.STATE))
         settings.addSeparator()
@@ -1023,7 +1023,7 @@ class Tray(QtWidgets.QSystemTrayIcon):
             if not self.pulse.isActive():
                 self.pulse.start()
             target = st["loading"] if st["loading"] is not None else st["home"]
-            tip = "sublay: unloading…" if target is None else f"sublay: loading {profile_name(target)}…"
+            tip = "sublay: unloading..." if target is None else f"sublay: loading {profile_name(target)}..."
         else:
             self.pulse.stop()
             if st["state"] == "off":

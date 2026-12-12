@@ -3,11 +3,11 @@ instance is running and work on their own otherwise.
 
 GET  /status            what's loaded and running (Service.status()), JSON
 POST /image/translate   image bytes -> {png, w, h, blocks}; ?inpaint= auto|fill|lama;
-                        ?progress=1 streams JSON lines: {progress}…, then {result} or {error}
+                        ?progress=1 streams JSON lines: {progress}..., then {result} or {error}
 POST /image/show        image bytes -> opens a result window, over ?x=&y=&w=&h= if given;
                         ?title=, ?inpaint=
 POST /video/run         a --video job as JSON -> JSON lines: {log} and {progress: [fraction or
-                        null when a step ends, text, time left or null]}…, then {done, error}
+                        null when a step ends, text, time left or null]}..., then {done, error}
 
 Errors are JSON {error} with a 4xx/5xx status. Only the CLI (no Origin) and the browser extensions
 (moz-extension:// or chrome-extension:// Origin, /status and /image/* only) are let in."""

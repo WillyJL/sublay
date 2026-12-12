@@ -471,7 +471,7 @@ def _shift(pieces, by, after=0.0):
 
 
 def _collapse(s, n):
-    """Cut runs of a repeated unit (トントントン…) down to n copies."""
+    """Cut runs of a repeated unit (トントントン...) down to n copies."""
     return re.sub(r"(.{1,8}?)\1{%d,}" % n, lambda m: m.group(1) * n, s) if n else s  # noqa: UP031
 
 

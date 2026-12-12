@@ -936,7 +936,7 @@ def _srt_lines(text):
 
 def existing_subtitles(media, info, skip):
     """(start, text) lines of subtitles that came with media, for context, or []: a file next to
-    it named like it (MEDIA.srt, MEDIA.LANG.ass, …) or a text track in it; the original language
+    it named like it (MEDIA.srt, MEDIA.LANG.ass, ...) or a text track in it; the original language
     first (one not in skip), then files, then the default track."""
     skip = set(skip) | {LANGS[c][0] for c in skip if c in LANGS}
     found = []
@@ -1045,7 +1045,7 @@ def refine(translator, lines, cfg, report=core.progress):
             continue
         first = line.tr
         if out and (_runaway(out, first) or core.bad_translation(line.src, out)):
-            core.dlog(f"refined {first!r} ran away, kept: {out[:80]!r}…")
+            core.dlog(f"refined {first!r} ran away, kept: {out[:80]!r}...")
         elif out:
             if out != first:
                 core.dlog(f"refined {first!r} -> {out!r}")

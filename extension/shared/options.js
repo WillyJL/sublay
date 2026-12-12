@@ -13,7 +13,7 @@ function show(text, state) {
 }
 
 async function check(port) {
-  show("checking…", "");
+  show("checking...", "");
   try {
     const r = await fetch(`http://127.0.0.1:${port}/status`);
     const body = await r.json();
