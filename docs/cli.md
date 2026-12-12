@@ -5,14 +5,14 @@ the option, from the config and the profile given with `-p`.
 
 ## Modes
 
-| Mode | Does |
+| Mode | Purpose |
 | --- | --- |
 | `--live` (the default) | [live subtitles](live.md) in an overlay, and the tray |
 | `--video MEDIA` | [subtitles for a video or audio file](video.md) |
-| `--image SRC` | [translates the text in an image](image.md) |
-| `--fetch [KEY …]` | downloads models ahead of time |
-| `--install-desktop`, `--autostart` | sets up the desktop |
-| `--completion`, `--install-completions` | sets up shell completion |
+| `--image SRC` | [translate the text in an image](image.md) |
+| `--fetch [KEY ...]` | download models ahead of time |
+| `--install-desktop`, `--autostart` | set up desktop integration |
+| `--completion`, `--install-completions` | set up shell completion |
 
 These options work in every mode:
 
@@ -21,24 +21,25 @@ These options work in every mode:
 - `--stt-context`, `--stt-vocabulary`: steer the speech recognition.
 - `--no-translate`, `--split`, `--debug`: as their names say.
 
-## Downloading ahead
+## Model pre-loading
 
 Models download when first needed. To download them ahead of time, for example before going
 offline:
 
 ```sh
-sublay --fetch              # what the config selects now: VAD, STT, llama-server and translator, OCR, LaMa
-sublay -p jpn --fetch       # the same for a profile
-sublay --fetch gemma lama   # these model keys
-sublay --fetch all          # every model
+sublay --fetch               # what is selected by the config: VAD, STT, llama-server and translator, OCR, LaMa
+sublay -p jpn --fetch        # same, as selected by a profile
+sublay --fetch all           # every model known to the config
+sublay -p jpn --fetch all    # same, including profile-specific models
+sublay --fetch gemma lama    # only specific models
 ```
 
-## Desktop
+## Desktop integration
 
 ```sh
-sublay --install-desktop    # add sublay to the application menu
+sublay --install-desktop      # add sublay to this user's application menu
 sublay --uninstall-desktop
-sublay --autostart yes      # start live mode with the desktop session
+sublay --autostart yes        # start live mode daemon with this user's desktop
 sublay --autostart no
 ```
 
@@ -51,7 +52,7 @@ Completion offers options, their choices, the profiles, and the models of the pr
 with `-p`, read from the config as you type.
 
 ```sh
-sublay --install-completions    # bash and fish, for this user
+sublay --install-completions      # bash and fish, for this user
 sublay --uninstall-completions
 ```
 
@@ -61,7 +62,7 @@ bash-completion isn't installed, since bash needs it to load them.
 zsh has no such folder. Save the output of `sublay --completion zsh` as a file named `_sublay`
 in one of the folders in `$fpath`.
 
-Packages install the scripts system-wide instead, which needs no setup for any shell:
+Packages should install the scripts system-wide instead, which needs no setup for any shell:
 
 ```sh
 sublay --completion bash > /usr/share/bash-completion/completions/sublay

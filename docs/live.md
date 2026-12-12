@@ -6,46 +6,46 @@ parec (default sink monitor) → Silero VAD → transcribe.cpp (Vulkan) → llam
 PyQt6 overlay (XWayland)
 
 ```sh
-sublay                            # live mode (same as --live), nothing loaded yet; Ctrl+C to quit
-sublay -p jpn                     # with the jpn profile, loaded and listening right away
-sublay -p jpn --translator vntl   # with another translator
-sublay --live-file clip.mkv       # a media file instead of the system audio
-sublay --split                    # the left and right channels as separate speakers
-sublay --live-no-partial          # only translate finished lines
-sublay --debug                    # log partials, drops and join decisions
+sublay                             # live mode, same as --live, nothing loaded yet
+sublay -p jpn                      # load the jpn profile and listen right away
+sublay -p jpn --translator vntl    # with another translator
+sublay --live-file clip.mkv        # a media file instead of the system audio
+sublay --split                     # left and right channels as separate speakers
+sublay --live-no-partial           # only translate finished lines
+sublay --debug                     # log partials, drops and join decisions
 ```
 
-## In the background
+## Background daemon
 
 Live mode is made to run all the time; start it with your session (`sublay --autostart yes`).
 Plain `sublay` loads nothing: no models, no llama-server, no audio capture. It's just a tray
-icon, and the local server for [images](image.md), the [browser extension](extension.md) and
+icon, and the local server for [`--image`](image.md), the [browser extension](extension.md) and
 [`--video`](video.md#with-live-mode-running).
 
 Pick what to load from the tray's *Profile* menu: *Default* (the config alone), one of the
 [profiles](config.md#profiles), or *Disable* to unload again. A profile picked there loads
-with listening paused, until you click the icon. `-p` or any model option on the command line
-loads that setup at startup, listening.
+with listening paused, until you click the icon. Using `-p` or any model option on the command
+line loads that setup at startup, listening right away.
 
-## The tray icon
+## Tray icon
 
-| Icon | Means |
+| Icon | Meaning |
 | --- | --- |
 | grey | nothing loaded |
 | pulsing | loading or unloading, in the colour it's changing to |
-| yellow | listening |
-| dimmed, with a pause mark | paused |
+| yellow | loaded and listening |
+| dimmed, with a pause icon | loaded but not listening |
 | blue | `--video` jobs running |
 
-Left-clicking it pauses or resumes listening. With nothing loaded, it loads the profile last
-picked, without listening yet. That profile is remembered in `~/.local/state/sublay/state.toml`.
+Left-clicking it pauses or resumes listening. With nothing loaded, clicking it loads the last
+profile picked, without listening yet. That profile is remembered in `~/.local/state/sublay/state.toml`.
 
-## The tray menu
+## Tray menu
 
-- *Translate clipboard image*, *Translate region…*: as [`--image`](image.md).
+- *Translate clipboard image*, *Translate region...*: like [`--image`](image.md).
 - *Active*: unchecking it unloads the profile, checking it loads the last one, like clicking the
   icon.
-- *Pause listening*: stops capturing audio altogether.
+- *Pause listening*: stops capturing audio entirely but keeps the profile loaded.
 - *Reset listening*: starts over as if just launched, forgetting the line being heard, the VAD's
   state and the translation context.
 
@@ -59,11 +59,11 @@ and the command line:
 
 *Settings* are saved:
 
-- *Edit config…* opens `~/.config/sublay/config.toml`, creating it if missing; see
+- *Edit config...* opens `~/.config/sublay/config.toml`, creating it if missing; see
   [config](config.md).
-- *Manage models…* lists the downloaded models by what they're for, with their size and the
+- *Manage models...* lists the downloaded models by what they're for, with their size and the
   profiles using them. You can delete them (they download again when next needed) or open their
   folder.
-- The next two open the profiles and log folders.
+- *Open profiles folder* and *Open log folder* do as stated.
 - *Show in application menu* (`--install-desktop`) and *Start on login* (`--autostart`) turn
   those entries on and off.
