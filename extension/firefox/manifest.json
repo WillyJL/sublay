@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "sublay",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Translate the text in an image with a running sublay (sublay --live).",
   "homepage_url": "https://github.com/WillyJL/sublay",
   "browser_specific_settings": {
