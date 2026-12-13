@@ -598,6 +598,7 @@ class Service(QtCore.QObject):
             self.cv.wait_for(lambda: self.image_users == 0)
             engine, self.engine, self.cfg = self.engine, None, None
         engine.close()
+        image.release()
         malloc.trim()
 
     def _unload(self):

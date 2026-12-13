@@ -142,3 +142,10 @@ def test_recognizer_of_either_rapidocr():
     lazy = SimpleNamespace(_load_rec_model=lambda: rec)
     eager = SimpleNamespace(text_rec=rec)
     assert image._recognizer(lazy) is rec and image._recognizer(eager) is rec
+
+
+def test_release_drops_the_models(monkeypatch):
+    monkeypatch.setattr(image, "_ocr", {("det", "rec"): object()})
+    monkeypatch.setattr(image, "_lama_session", object())
+    image.release()
+    assert image._ocr == {} and image._lama_session is None

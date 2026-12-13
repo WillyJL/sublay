@@ -656,6 +656,16 @@ LAMA_MIN_TILE = 256
 LAMA_MAX_TILE = 1024
 
 
+def release():
+    """Drops the OCR engines and LaMa, which otherwise keep their models and onnxruntime's buffers
+    (a GB or more after a few images) until sublay quits."""
+    global _lama_session
+    with _ocr_lock:
+        _ocr.clear()
+    with _lama_lock:
+        _lama_session = None
+
+
 def _lama(cfg):
     """The LaMa session, or None when [image] inpaint is "fill", or is "auto" and the model
     can't be downloaded."""
