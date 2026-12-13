@@ -97,6 +97,8 @@ Right-click an image in a web page, and its translation replaces it in the page.
 [Chrome](https://chromewebstore.google.com/detail/sublay/ogphpjheplpojgcdligfilhjglddmdnj),
 with live mode running.
 
+![A sign translated in place. Photo: "Akabane" by Guilhem Vellut (Wikimedia Commons, CC BY 2.0), with its text translated by sublay.](https://raw.githubusercontent.com/WillyJL/sublay/HEAD/.github/assets/screenshot-chrome-1.png)
+
 More in [browser extension](https://github.com/WillyJL/sublay/blob/HEAD/docs/extension.md).
 
 ## License
