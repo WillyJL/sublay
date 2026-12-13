@@ -101,11 +101,13 @@ async function translateInPage(info, tab) {
 }
 
 // Has sublay open the image in one of its result windows, translating there; only failures
-// show in the page.
+// show in the page. Not for images translated in the page, which its menu item is hidden for, as
+// they'd be read as shown.
 async function translateInWindow(info, tab) {
   const send = sender(info, tab);
   try {
     await inject(info, tab);
+    if ((await send({ type: "state", ...clicked(info) })) !== "none") return;
   } catch (e) {
     console.error("sublay:", e);
     return;

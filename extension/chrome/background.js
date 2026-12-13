@@ -7,6 +7,7 @@ platform.scripts = ["target.js", "shared/content.js", "hover.js"];
 // hover.js tells what the mouse is over beforehand.
 function setMenus(state) {
   chrome.contextMenus.update(MENU, { title: TITLES[state], enabled: state !== "busy" });
+  chrome.contextMenus.update(WINDOW, { visible: state === "none" });
   chrome.contextMenus.update(MENU_TEXT, { title: TITLES[state], visible: state !== "none" });
 }
 

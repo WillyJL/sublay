@@ -16,6 +16,7 @@ browser.menus.onShown.addListener(async (info, tab) => {
   if (id !== shown || state === "none") return;
   if (info.contexts.includes("image")) {
     await browser.menus.update(MENU, { title: TITLES[state], enabled: state !== "busy" });
+    await browser.menus.update(WINDOW, { visible: false });
   } else {
     await browser.menus.update(MENU_TEXT, { title: TITLES[state], visible: true });
   }
@@ -25,5 +26,6 @@ browser.menus.onShown.addListener(async (info, tab) => {
 browser.menus.onHidden.addListener(() => {
   shown++;
   browser.menus.update(MENU, { title: TITLES.none, enabled: true });
+  browser.menus.update(WINDOW, { visible: true });
   browser.menus.update(MENU_TEXT, { visible: false });
 });
