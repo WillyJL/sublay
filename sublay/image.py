@@ -235,6 +235,12 @@ def _engine(det_path, rec_path):
     return _ocr[key]
 
 
+def _recognizer(eng):
+    # rapidocr 3.10 loads it on first use, 3.9 (which distributions may have) right away.
+    load = getattr(eng, "_load_rec_model", None)
+    return load() if load else eng.text_rec
+
+
 def _model_path(cfg, key):
     models = cfg["image"]["models"]
     if key not in models:
@@ -262,7 +268,7 @@ def ocr(bgr, models, progress=None):
         progress.set(len(crops))
         # The recognizer's own batching (by aspect ratio, rec_batch_num at a time), one batch per
         # call so there's progress between them; the results are the same as in one call.
-        rec = eng._load_rec_model()
+        rec = _recognizer(eng)
         order = np.argsort(np.array([c.shape[1] / float(c.shape[0]) for c in crops]))
         txts, scores = [""] * len(crops), [0.0] * len(crops)
         for i in range(0, len(crops), rec.rec_batch_num):

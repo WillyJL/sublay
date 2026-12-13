@@ -1,5 +1,7 @@
 """Image text: measuring OCR boxes, grouping them into blocks, and laying out translations."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from PyQt6 import QtGui
@@ -133,3 +135,10 @@ def test_font_info(qapp):
     cfg["image"]["bold"] = True
     info = image.font_info(cfg)
     assert info["family"] and info["weight"] == 700
+
+
+def test_recognizer_of_either_rapidocr():
+    rec = object()
+    lazy = SimpleNamespace(_load_rec_model=lambda: rec)
+    eager = SimpleNamespace(text_rec=rec)
+    assert image._recognizer(lazy) is rec and image._recognizer(eager) is rec

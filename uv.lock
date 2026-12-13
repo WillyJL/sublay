@@ -800,7 +800,7 @@ requires-dist = [
     { name = "opencv-python-headless", specifier = ">=5.1" },
     { name = "pillow", specifier = ">=11.3" },
     { name = "pyqt6", specifier = ">=6.12" },
-    { name = "rapidocr", specifier = ">=3.10" },
+    { name = "rapidocr", specifier = ">=3.9" },
     { name = "transcribe-cpp", specifier = ">=0.5.2" },
 ]
 

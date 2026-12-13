@@ -36,7 +36,7 @@ dependencies = [
     # AVIF support.
     "pillow>=11.3",
     "PyQt6>=6.12",
-    "rapidocr>=3.10",
+    "rapidocr>=3.9",
     # Its native package ships the Vulkan backend.
     "transcribe-cpp>=0.5.2",
 ]
