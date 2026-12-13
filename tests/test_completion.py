@@ -56,6 +56,7 @@ def test_bash_completion_installed(tmp_path, monkeypatch):
 
 
 def test_install_and_uninstall(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "system"))
     files = {"bash": tmp_path / "bash" / "sublay", "fish": tmp_path / "fish" / "sublay.fish"}
     monkeypatch.setattr(completion, "USER_FILES", files)
     assert completion.install() == list(files.values())
@@ -67,3 +68,16 @@ def test_install_and_uninstall(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="leaving it alone"):
         completion.uninstall()
     assert files["fish"].exists()
+
+
+def test_not_over_system_scripts(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_DIRS", f"{tmp_path / 'a'}:{tmp_path / 'b'}")
+    files = {"bash": tmp_path / "bash" / "sublay", "fish": tmp_path / "fish" / "sublay.fish"}
+    monkeypatch.setattr(completion, "USER_FILES", files)
+    script = tmp_path / "b" / "fish" / "vendor_completions.d" / "sublay.fish"
+    script.parent.mkdir(parents=True)
+    script.write_text("")
+    assert completion.system_scripts() == [script]
+    with pytest.raises(SystemExit, match="already installed system-wide"):
+        completion.install()
+    assert not any(f.exists() for f in files.values())

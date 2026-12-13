@@ -21,6 +21,11 @@ DATA = Path(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/shar
 DIRS = (ROOT, USER)
 
 
+def system_data_dirs():
+    """Where packages install shared data, such as desktop entries and completion scripts."""
+    return [Path(d) for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if d]
+
+
 def _merge(base, over):
     for k, v in over.items():
         if isinstance(v, dict) and isinstance(base.get(k), dict):

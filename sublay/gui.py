@@ -1191,7 +1191,10 @@ class Tray(QtWidgets.QSystemTrayIcon):
 
     def _refresh_settings(self):
         self.autostart_action.setChecked(desktop.autostarts())
-        self.desktop_action.setChecked(desktop.installed())
+        # A package's entry can't be turned off from here, and another would show twice.
+        system = desktop.system_entry() is not None
+        self.desktop_action.setEnabled(not system)
+        self.desktop_action.setChecked(system or desktop.installed())
 
     def _setting(self, change, what):
         try:

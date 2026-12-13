@@ -5,7 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from .config import ICON, USER
+from .config import ICON, USER, system_data_dirs
 
 NAME = "sublay.desktop"
 APPLICATIONS = Path(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")) / "applications"
@@ -57,13 +57,20 @@ def entry():
 
 
 def _target(dest, default_dir):
-    path = Path(os.path.expanduser(dest)) if dest else default_dir
+    path = Path(os.path.expanduser(dest)) if dest else default_dir or APPLICATIONS
     return path / NAME if not dest or path.is_dir() or dest.endswith(os.sep) else path
 
 
-def install(dest=None, default_dir=APPLICATIONS):
+def system_entry():
+    """The desktop entry a package installed for sublay, or None."""
+    return next((p for d in system_data_dirs() if (p := d / "applications" / NAME).is_file()), None)
+
+
+def install(dest=None, default_dir=None):
     """Writes the entry to dest (a file, or a directory to put sublay.desktop in), by default the
     user's applications directory. Returns the path."""
+    if not dest and not default_dir and (system := system_entry()):
+        raise SystemExit(f"sublay is already in the application menu, from {system}")
     path = _target(dest, default_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
@@ -72,7 +79,7 @@ def install(dest=None, default_dir=APPLICATIONS):
     return path
 
 
-def uninstall(dest=None, default_dir=APPLICATIONS):
+def uninstall(dest=None, default_dir=None):
     """Removes an entry install() wrote; returns its path, or None if there was none there."""
     path = _target(dest, default_dir)
     if not installed(path):

@@ -6,6 +6,8 @@ from pathlib import Path
 
 import argcomplete
 
+from .config import system_data_dirs
+
 SHELLS = ("bash", "zsh", "fish")
 # Only files carrying this are removed.
 MARK = "# Written by sublay --install-completions"
@@ -42,15 +44,29 @@ def words():
         return []
 
 
+# Where packages install them, under each of the system's data folders.
+SYSTEM_FILES = {
+    "bash": Path("bash-completion/completions/sublay"),
+    "zsh": Path("zsh/site-functions/_sublay"),
+    "fish": Path("fish/vendor_completions.d/sublay.fish"),
+}
+
+
 def bash_completion_installed():
     """Whether bash-completion, which loads the user's bash scripts, is installed: its script in
     one of the folders XDG_DATA_DIRS lists, as every distribution puts it."""
-    dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
-    return any((Path(d) / "bash-completion" / "bash_completion").is_file() for d in dirs.split(":") if d)
+    return any((d / "bash-completion" / "bash_completion").is_file() for d in system_data_dirs())
+
+
+def system_scripts():
+    """The completion scripts a package installed for sublay."""
+    return [d / rel for d in system_data_dirs() for rel in SYSTEM_FILES.values() if (d / rel).is_file()]
 
 
 def install():
     """Writes the bash and fish scripts where they're found without setup. Returns the paths."""
+    if found := system_scripts():
+        raise SystemExit(f"completions are already installed system-wide: {', '.join(map(str, found))}")
     out = []
     for shell, path in USER_FILES.items():
         first, _, rest = script(shell).partition("\n")

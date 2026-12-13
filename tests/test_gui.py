@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
-from sublay import config, fetch, gui, image
+from sublay import config, desktop, fetch, gui, image
 
 P = QtCore.QPointF
 Qt = QtCore.Qt
@@ -205,3 +205,20 @@ def test_edit_config_links_the_defaults(qapp, user_dir, monkeypatch):
     assert opened == [str(path)]
     assert config.DEFAULTS_URL in path.read_text()
     assert tomllib.loads(path.read_text()) == {}
+
+
+def test_desktop_toggle_follows_a_system_entry(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(desktop, "APPLICATIONS", tmp_path / "user")
+    monkeypatch.setattr(desktop, "AUTOSTART", tmp_path / "autostart")
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "system"))
+    menu = QtWidgets.QMenu()
+    tray: Any = SimpleNamespace(desktop_action=menu.addAction("desktop"), autostart_action=menu.addAction("auto"))
+    for a in (tray.desktop_action, tray.autostart_action):
+        a.setCheckable(True)
+    gui.Tray._refresh_settings(tray)
+    assert tray.desktop_action.isEnabled() and not tray.desktop_action.isChecked()
+    entry = tmp_path / "system" / "applications" / desktop.NAME
+    entry.parent.mkdir(parents=True)
+    entry.write_text("[Desktop Entry]\n")
+    gui.Tray._refresh_settings(tray)
+    assert not tray.desktop_action.isEnabled() and tray.desktop_action.isChecked()

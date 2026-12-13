@@ -46,6 +46,9 @@ sublay --autostart no
 `--install-desktop PATH` writes the entry somewhere else than `~/.local/share/applications`,
 a file or a folder. The tray's *Show in application menu* and *Start on login* do the same.
 
+When a package already put sublay in the application menu, `--install-desktop` refuses, so it
+doesn't show twice, and the tray's toggle is greyed out.
+
 ## Shell completion
 
 Completion offers options, their choices, the profiles, and the models of the profile given
@@ -62,7 +65,8 @@ bash-completion isn't installed, since bash needs it to load them.
 zsh has no such folder. Save the output of `sublay --completion zsh` as a file named `_sublay`
 in one of the folders in `$fpath`.
 
-Packages should install the scripts system-wide instead, which needs no setup for any shell:
+Packages should install the scripts system-wide instead, which needs no setup for any shell.
+`--install-completions` then refuses, as the shells already have them:
 
 ```sh
 sublay --completion bash > /usr/share/bash-completion/completions/sublay
