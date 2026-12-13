@@ -44,6 +44,9 @@ sublay --autostart yes          # optional: start live mode with the desktop
 sublay --install-completions    # optional: tab completion in bash and fish
 ```
 
+On Arch Linux, install the [AUR package](https://aur.archlinux.org/packages/sublay) instead, for
+example with `yay -S sublay`, which comes with the application menu entry and completions.
+
 Nothing is compiled. Models download the first time they're needed. More in
 [command line](https://github.com/WillyJL/sublay/blob/HEAD/docs/cli.md) and [config and profiles](https://github.com/WillyJL/sublay/blob/HEAD/docs/config.md).
 To work on sublay itself, see [development](https://github.com/WillyJL/sublay/blob/HEAD/docs/development.md).
