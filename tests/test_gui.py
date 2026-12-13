@@ -1,10 +1,13 @@
-"""Result windows' selectable text, and the models window."""
+"""Result windows' selectable text, the models window, and the tray's settings."""
 
+import tomllib
+from types import SimpleNamespace
 from typing import Any
 
-from PyQt6 import QtCore, QtTest, QtWidgets
+import pytest
+from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
-from sublay import fetch, gui, image
+from sublay import config, fetch, gui, image
 
 P = QtCore.QPointF
 Qt = QtCore.Qt
@@ -191,3 +194,14 @@ def test_model_menu_notes_missing_models(qapp, monkeypatch):
         "qwen3asr",
         "whisper (will be downloaded)",
     ]
+
+
+def test_edit_config_links_the_defaults(qapp, user_dir, monkeypatch):
+    opened = []
+    monkeypatch.setattr(QtGui.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    tray: Any = SimpleNamespace(_warn=pytest.fail)
+    gui.Tray._edit_config(tray)
+    path = user_dir / "config.toml"
+    assert opened == [str(path)]
+    assert config.DEFAULTS_URL in path.read_text()
+    assert tomllib.loads(path.read_text()) == {}

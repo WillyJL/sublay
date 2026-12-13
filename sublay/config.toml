@@ -1,3 +1,5 @@
+# sublay v0.1.0
+#
 # Model keys below are what `stt.model` / `translate.model` select. Their files are in
 # ~/.local/share/sublay/models ($XDG_DATA_HOME/sublay/models), downloaded from `url` when
 # first needed; `sublay --fetch <key>...` downloads them ahead of time.

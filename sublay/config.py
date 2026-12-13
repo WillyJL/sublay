@@ -1,9 +1,16 @@
 import json
 import os
 import tomllib
+from importlib import metadata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+try:
+    VERSION = metadata.version("sublay")
+except metadata.PackageNotFoundError:
+    VERSION = "unknown"
+# config.toml with every setting, as of the latest commit.
+DEFAULTS_URL = "https://github.com/WillyJL/sublay/blob/HEAD/sublay/config.toml"
 ICON = ROOT / "icons" / "sublay.svg"
 USER = Path(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) / "sublay"
 # What sublay writes for itself: state.toml, llama-server.log.

@@ -988,6 +988,8 @@ class Tray(QtWidgets.QSystemTrayIcon):
         self.autostart_action.triggered.connect(
             lambda on: self._setting(lambda: desktop.autostart(on), "start on login")
         )
+        settings.addSeparator()
+        _add(settings, f"sublay v{config.VERSION}").setEnabled(False)
         settings.aboutToShow.connect(self._refresh_settings)
         m.addSeparator()
         m.addAction("Quit", app().quit)
@@ -1163,7 +1165,9 @@ class Tray(QtWidgets.QSystemTrayIcon):
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(
-                    f"# Merged over the defaults in {config.ROOT / 'config.toml'}; set only what\n# you change here.\n"
+                    "# This file is merged over sublay's default configuration, set only what you change here.\n"
+                    f"# Available settings and default values: {config.DEFAULTS_URL}\n"
+                    "# (replace HEAD with your version, shown at the bottom of the tray's Settings menu)\n"
                 )
             except OSError as e:
                 self._warn(f"Couldn't create {path}: {e.strerror}")
