@@ -91,6 +91,9 @@ sublay --image region             # select part of the screen; result covers it
 sublay --image clip -o out.png    # the clipboard's image, saved to a file
 ```
 
+![A Chinese Wikipedia homepage section translated in an overlay window by sublay.](https://raw.githubusercontent.com/WillyJL/sublay/8a49ad2e70dc08dbcde0b50503326afb4814543c/.github/assets/screenshot-region.gif) \
+<sub>Text: Excerpt of <a href="https://zh.wikipedia.org/wiki/波森号战列舰">波森号战列舰</a> on Chinese Wikipedia homepage, by Wikipedia contributors, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>, translated by sublay. License: CC BY-SA 4.0.</sub>
+
 More in [text in images](https://github.com/WillyJL/sublay/blob/HEAD/docs/image.md).
 
 ### Browser extension
@@ -100,7 +103,8 @@ Right-click an image in a web page, and its translation replaces it in the page.
 [Chrome](https://chromewebstore.google.com/detail/sublay/ogphpjheplpojgcdligfilhjglddmdnj),
 with live mode running.
 
-![A sign translated in place. Photo: "Akabane" by Guilhem Vellut (Wikimedia Commons, CC BY 2.0), with its text translated by sublay.](https://raw.githubusercontent.com/WillyJL/sublay/HEAD/.github/assets/screenshot-chrome-1.png)
+![A Japanese sign translated in place by sublay.](https://raw.githubusercontent.com/WillyJL/sublay/f23e3fbbde2b4dd0d81b451dff961bade8df40ca/.github/assets/screenshot-chrome-1.png) \
+<sub>Photo: <a href="https://commons.wikimedia.org/wiki/File:Akabane_(14180424893).jpg">"Akabane"</a> on Wikimedia Commons, by Guilhem Vellut, <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>, translated by sublay. License: CC BY 2.0.</sub>
 
 More in [browser extension](https://github.com/WillyJL/sublay/blob/HEAD/docs/extension.md).
 
