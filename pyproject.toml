@@ -7,7 +7,17 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [{ name = "WillyJL" }]
 requires-python = ">=3.12"
-keywords = ["subtitles", "translation", "transcription", "speech-recognition", "ocr", "manga", "llama.cpp"]
+keywords = [
+    "subtitles",
+    "translation",
+    "speech-recognition",
+    "ocr",
+    "llama-cpp",
+    "whisper",
+    "local-ai",
+    "linux",
+    "browser-extension",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: X11 Applications :: Qt",
