@@ -796,7 +796,7 @@ dev = [
 requires-dist = [
     { name = "argcomplete", specifier = ">=3.8.0" },
     { name = "numpy", specifier = ">=2.5" },
-    { name = "onnxruntime", specifier = ">=1.32" },
+    { name = "onnxruntime", specifier = ">=1.29" },
     { name = "opencv-python-headless", specifier = ">=5.1" },
     { name = "pillow", specifier = ">=11.3" },
     { name = "pyqt6", specifier = ">=6.12" },
