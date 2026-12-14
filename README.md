@@ -65,6 +65,9 @@ sublay -p jpn               # load the jpn profile and start listening
 sublay --live-file v.mkv    # a media file instead of the system audio
 ```
 
+![German narration subtitled live by sublay, with the original and English lines over the desktop.](https://raw.githubusercontent.com/WillyJL/sublay/9a2fc99ed7d949709242d8b3f9b94a011aa4fad0/.github/assets/screenshot-live.png) \
+<sub>Audio: <a href="https://commons.wikimedia.org/wiki/File:Die_Weltkarte_von_Mercator.webm">"Die Weltkarte von Mercator"</a> by ZDF/Terra X and others (credits on Wikimedia Commons), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, transcribed and translated by sublay.</sub>
+
 More in [live mode](https://github.com/WillyJL/sublay/blob/HEAD/docs/live.md).
 
 ### Videos
@@ -77,6 +80,9 @@ sublay -p jpn --video v.mkv                # v.eng.vtt, v.mul.vtt, v.jpn.vtt
 sublay --video v.mkv --video-subs embed    # v.subbed.mkv, with subtitle tracks
 sublay --video v.mp4 --video-subs burn     # v.burned.mp4, with subtitles drawn in
 ```
+
+![A Spanish-language space station tour with the original and English subtitles burned in by sublay.](https://raw.githubusercontent.com/WillyJL/sublay/9a2fc99ed7d949709242d8b3f9b94a011aa4fad0/.github/assets/screenshot-video.gif) \
+<sub>Video: <a href="https://www.youtube.com/watch?v=0JU4z-iLmGQ">"Un tour de la Estación Espacial Internacional con Frank Rubio"</a> by NASA, public domain, subtitled by sublay.</sub>
 
 More in [subtitling videos](https://github.com/WillyJL/sublay/blob/HEAD/docs/video.md).
 
